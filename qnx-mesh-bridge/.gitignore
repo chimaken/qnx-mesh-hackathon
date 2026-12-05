@@ -1,0 +1,19 @@
+# Build artifacts
+qnx-mesh-bridge
+test_frame
+*.o
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Test keys (generated locally, never committed)
+*.pem
+!tests/fixtures/*.pem

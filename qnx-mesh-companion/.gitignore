@@ -14,3 +14,14 @@ local.properties
 # Keystore files (never commit secrets)
 *.jks
 *.keystore
+
+# Cryptographic material
+*.pem
+*.key
+*.p12
+*.pk8
+
+# Environment / secrets files
+*.env
+secrets.properties
+google-services.json

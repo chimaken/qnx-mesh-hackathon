@@ -10,6 +10,7 @@ import android.os.IBinder
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import io.bridgewise.mesh.BridgewiseMesh
+import io.bridgewise.mesh.MeshConfig
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -123,10 +124,9 @@ class MeshBridgeService : Service() {
             udpListener.stop()
         }
 
-        // Tear down mesh SDK relay
+        // Tear down mesh SDK relay (stops BLE scanning/advertising + cloud uploads)
         try {
-            // BridgewiseMesh.stop() halts BLE relay and cloud upload
-            // This is a best-effort call; the SDK handles cleanup internally
+            BridgewiseMesh.stop()
             Log.i(TAG, "Mesh bridge stopped")
         } catch (e: Exception) {
             Log.w(TAG, "Error stopping mesh SDK", e)
@@ -144,27 +144,27 @@ class MeshBridgeService : Service() {
     /**
      * Initialize the BridgewiseMesh SDK.
      *
-     * Per the SDK README (mesh-sdk/react-native/README.md), init requires:
-     *   - appKey: the organisation's public app key (mk_test_... or mk_live_...)
-     *   - baseUrl: the Mesh Cloud URL
+     * SDK API (BridgewiseMesh.kt:109):
+     *   BridgewiseMesh.init(context, MeshConfig(appKey, baseUrl))
+     *   BridgewiseMesh.start()   // enables BLE relay + cloud upload
      *
-     * After init, start() enables BLE relay and cloud upload when online.
+     * The app key is public (shipped in the APK by design). We guard the log
+     * behind BuildConfig.DEBUG so production builds never emit it to logcat.
      */
-    private suspend fun initMeshSdk() {
+    private fun initMeshSdk() {
         try {
-            // Note: The actual SDK API may differ slightly depending on whether
-            // we use the native Android SDK directly or through the RN wrapper.
-            // For the hackathon, we initialize with the test key.
             Log.i(TAG, "Initializing BridgewiseMesh SDK...")
-            Log.i(TAG, "  App key: ${BuildConfig.MESH_APP_KEY}")
-            Log.i(TAG, "  Base URL: ${BuildConfig.MESH_BASE_URL}")
+            if (BuildConfig.DEBUG) {
+                Log.d(TAG, "  Base URL: ${BuildConfig.MESH_BASE_URL}")
+            }
 
-            // In a real build with the SDK compiled in, this would be:
-            // BridgewiseMesh.init(this, appKey = BuildConfig.MESH_APP_KEY, baseUrl = BuildConfig.MESH_BASE_URL)
-            // BridgewiseMesh.start()
-            //
-            // For the hackathon scaffold, we log the intent. The SDK dependency
-            // resolution happens via the composite build in settings.gradle.kts.
+            val config = MeshConfig(
+                appKey = BuildConfig.MESH_APP_KEY,
+                baseUrl = BuildConfig.MESH_BASE_URL,
+                logging = BuildConfig.DEBUG
+            )
+            BridgewiseMesh.init(this@MeshBridgeService, config)
+            BridgewiseMesh.start()
 
             reportStatus("Mesh SDK initialized")
         } catch (e: Exception) {
@@ -195,34 +195,32 @@ class MeshBridgeService : Service() {
         Log.d(TAG, "Injecting ${frameBytes.size}-byte frame into mesh from ${senderAddress.hostAddress}")
         reportStatus("Received frame (${frameBytes.size} bytes), injecting into mesh...")
 
-        serviceScope.launch {
-            try {
-                // Inject the frame into the Bridgewise Mesh.
-                // sendFrame() blocks until a reply arrives or timeout.
-                //
-                // In a real build:
-                // val reply = BridgewiseMesh.sendFrame(frameBytes, SendFrameOptions(
-                //     timeoutMs = 90_000,
-                //     resendEveryMs = 15_000,
-                //     onBroadcast = { peers ->
-                //         reportStatus("Relayed to $peers nearby phones")
-                //     }
-                // ))
-                //
-                // For the hackathon demo, we simulate the flow:
-                Log.i(TAG, "Frame submitted to mesh (${frameBytes.size} bytes)")
-                reportStatus("Frame in mesh, waiting for relay...")
+        try {
+            // SDK API (BridgewiseMesh.kt:239-250): callback-based, not suspend.
+            // sendFrame returns a Cancellable; the reply arrives via FrameCallback.onReply.
+            BridgewiseMesh.sendFrame(
+                frame = frameBytes,
+                expectSignedBy = emptyList(), // accept any trusted signer
+                timeoutMs = 90_000,
+                resendEveryMs = 15_000,
+                onBroadcast = { peers ->
+                    reportStatus("Relayed to $peers nearby phones")
+                },
+                callback = BridgewiseMesh.FrameCallback { replyBytes ->
+                    if (replyBytes != null) {
+                        udpListener.sendReply(replyBytes, senderAddress, senderPort)
+                        reportStatus("Reply forwarded to QNX bridge (${replyBytes.size} bytes)")
+                    } else {
+                        reportStatus("No reply received (timeout)")
+                    }
+                }
+            )
+            Log.i(TAG, "Frame submitted to mesh (${frameBytes.size} bytes)")
+            reportStatus("Frame in mesh, waiting for relay...")
 
-                // When a reply comes back from the mesh, forward it to the QNX bridge
-                // reply?.let { replyBytes ->
-                //     udpListener.sendReply(replyBytes, senderAddress, senderPort)
-                //     reportStatus("Reply forwarded to QNX bridge")
-                // }
-
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to send frame through mesh", e)
-                reportStatus("Mesh error: ${e.message}")
-            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to send frame through mesh", e)
+            reportStatus("Mesh error: ${e.message}")
         }
     }
 

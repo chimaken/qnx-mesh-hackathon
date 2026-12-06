@@ -5,40 +5,70 @@
 # Clean with: make clean
 #
 # Requires OpenSSL 3.x development headers and libraries.
-# On Debian/Ubuntu: sudo apt install libssl-dev
-# On QNX SDP 8.0: OpenSSL is included in the toolchain.
+#   Debian/Ubuntu: sudo apt install build-essential libssl-dev
+#   QNX SDP 8.0:   OpenSSL is included in the toolchain.
+#
+# Optional post-quantum support (ML-KEM-768 via liboqs):
+#   Debian/Ubuntu: sudo apt install liboqs-dev
+#   From source:   https://github.com/open-quantum-safe/liboqs
+#   Build with:    make PQ=1
+#
+# Without PQ=1 the bridge builds and all tests pass; the post-quantum layer
+# compiles to stubs and `--pq` reports that liboqs is required.
 
-CC      ?= gcc
-CFLAGS  ?= -Wall -Wextra -O2 -std=c11
-LDFLAGS ?=
-INCLUDES = -Iinclude
+CC       ?= gcc
+# -D_POSIX_C_SOURCE exposes getaddrinfo/struct addrinfo, which strict -std=c11 hides.
+CFLAGS   ?= -Wall -Wextra -O2 -std=c11 -D_POSIX_C_SOURCE=200809L
+LDFLAGS  ?=
+INCLUDES  = -Iinclude
 
-# OpenSSL
+# OpenSSL (always required)
 LDFLAGS += -lssl -lcrypto
 
-# Source files
-SRCS = src/mesh_frame.c \
-       src/mesh_crypto.c \
-       src/mesh_transport.c \
-       src/mesh_sensor.c \
-       src/main.c
+# ---------------------------------------------------------------------
+# Optional post-quantum layer
+# ---------------------------------------------------------------------
+PQ ?= 0
+ifeq ($(PQ),1)
+  CFLAGS  += -DMESH_PQ_ENABLED
+  LDFLAGS += -loqs
+  PQ_NOTE   = enabled (ML-KEM-768 via liboqs)
+else
+  PQ_NOTE   = disabled (build with PQ=1 and install liboqs to enable)
+endif
 
-OBJS = $(SRCS:.c=.o)
-TARGET = qnx-mesh-bridge
-
-# Test sources
-TEST_SRCS = src/mesh_frame.c \
+# Core sources (always built)
+CORE_SRCS = src/mesh_frame.c \
             src/mesh_crypto.c \
             src/mesh_transport.c \
             src/mesh_sensor.c \
-            tests/test_frame.c
+            src/mesh_pq.c
 
-TEST_OBJS = $(TEST_SRCS:.c=.o)
-TEST_TARGET = test_frame
+# Bridge binary
+SRCS = $(CORE_SRCS) src/main.c
+OBJS = $(SRCS:.c=.o)
+TARGET = qnx-mesh-bridge
 
-.PHONY: all clean test
+# Protocol test suite
+TEST_FRAME_SRCS = $(CORE_SRCS) tests/test_frame.c
+TEST_FRAME_OBJS = $(TEST_FRAME_SRCS:.c=.o)
+TEST_FRAME      = test_frame
 
-all: $(TARGET)
+# Post-quantum test suite
+TEST_PQ_SRCS = src/mesh_pq.c tests/test_pq.c
+TEST_PQ_OBJS = $(TEST_PQ_SRCS:.c=.o)
+TEST_PQ      = test_pq
+
+.PHONY: all clean test test-frame test-pq info
+
+all: info $(TARGET)
+
+info:
+	@echo "qnx-mesh-bridge build"
+	@echo "  CC       : $(CC)"
+	@echo "  CFLAGS   : $(CFLAGS)"
+	@echo "  PQ layer : $(PQ_NOTE)"
+	@echo ""
 
 $(TARGET): $(OBJS)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS)
@@ -49,11 +79,27 @@ src/%.o: src/%.c
 tests/%.o: tests/%.c
 	$(CC) $(CFLAGS) $(INCLUDES) -c -o $@ $<
 
-test: $(TEST_TARGET)
-	./$(TEST_TARGET)
+# ---------------------------------------------------------------------
+# Tests
+# ---------------------------------------------------------------------
+test: test-frame test-pq
 
-$(TEST_TARGET): $(TEST_OBJS)
+test-frame: $(TEST_FRAME)
+	@echo ""
+	@echo "--- running protocol test suite ---"
+	./$(TEST_FRAME)
+
+test-pq: $(TEST_PQ)
+	@echo ""
+	@echo "--- running post-quantum test suite ---"
+	./$(TEST_PQ)
+
+$(TEST_FRAME): $(TEST_FRAME_OBJS)
+	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS)
+
+$(TEST_PQ): $(TEST_PQ_OBJS)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS)
 
 clean:
-	rm -f $(OBJS) $(TEST_OBJS) $(TARGET) $(TEST_TARGET)
+	rm -f $(OBJS) $(TEST_FRAME_OBJS) $(TEST_PQ_OBJS) \
+	      $(TARGET) $(TEST_FRAME) $(TEST_PQ)

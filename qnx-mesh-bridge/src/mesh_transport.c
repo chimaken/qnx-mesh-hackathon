@@ -3,6 +3,7 @@
  */
 
 #include "mesh_transport.h"
+#include "mesh_frame.h"  /* MESH_MAX_FRAME_LENGTH */
 
 #include <stdlib.h>
 #include <string.h>

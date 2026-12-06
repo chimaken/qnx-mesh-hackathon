@@ -13,19 +13,13 @@
 #include <openssl/kdf.h>
 #include <openssl/bn.h>
 #include <openssl/rand.h>
+#include <openssl/pem.h>
+#include <openssl/bio.h>
 #include <string.h>
 #include <stdlib.h>
 
 struct mesh_keypair {
     EVP_PKEY *pkey;
-};
-
-/* secp256r1 order N for low-S normalization */
-static const uint8_t SECP256R1_N_BYTES[] = {
-    0xFF,0xFF,0xFF,0xFF,0x00,0x00,0x00,0x00,
-    0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,
-    0xBC,0xE6,0xFA,0xAD,0xA7,0x17,0x9E,0x84,
-    0xF3,0xB9,0xCA,0xC2,0xFC,0x63,0x25,0x51
 };
 
 mesh_keypair_t *mesh_keypair_load_pem(const char *pem, size_t pem_len)
@@ -166,6 +160,13 @@ int mesh_seal(const uint8_t *plaintext, size_t pt_len,
               const char *hkdf_info,
               uint8_t *envelope_out, size_t env_max)
 {
+    /* 0. Bounds check: envelope = eph_pub(33) + nonce(12) + ciphertext + tag(16).
+     *    Without this, a large plaintext overflows envelope_out. */
+    if (!plaintext || !envelope_out ||
+        env_max < 33 + MESH_NONCE_LEN + pt_len + MESH_GCM_TAG_LEN) {
+        return -1;
+    }
+
     /* 1. Compressed ephemeral public key (33 bytes) */
     if (mesh_keypair_compressed_pubkey(ephemeral_priv, envelope_out) != 0)
         return -1;
@@ -310,6 +311,8 @@ int mesh_sign(const mesh_keypair_t *privkey,
               const uint8_t *data, size_t data_len,
               uint8_t sig_out[64])
 {
+    if (!privkey || !privkey->pkey || !data || !sig_out) return -1;
+
     EVP_MD_CTX *mdctx = EVP_MD_CTX_new();
     if (!mdctx) return -1;
 
@@ -361,6 +364,8 @@ int mesh_verify(const mesh_keypair_t *pubkey,
                 const uint8_t *data, size_t data_len,
                 const uint8_t sig[64])
 {
+    if (!pubkey || !pubkey->pkey || !data || !sig) return -1;
+
     /* Convert raw r||s to DER */
     BIGNUM *r = BN_bin2bn(sig, 32, NULL);
     BIGNUM *s = BN_bin2bn(sig + 32, 32, NULL);

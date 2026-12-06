@@ -1,6 +1,7 @@
 # Build artifacts
 qnx-mesh-bridge
 test_frame
+test_pq
 *.o
 
 # IDE
@@ -17,3 +18,7 @@ Thumbs.db
 # Test keys (generated locally, never committed)
 *.pem
 !tests/fixtures/*.pem
+
+# Generated post-quantum key material (never commit)
+pq_recipient.pub
+*.pub

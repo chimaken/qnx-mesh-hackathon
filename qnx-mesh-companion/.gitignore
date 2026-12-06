@@ -25,3 +25,7 @@ local.properties
 *.env
 secrets.properties
 google-services.json
+
+# JVM crash logs (written when the Gradle daemon dies, e.g. out of memory)
+hs_err_pid*.log
+replay_pid*.log

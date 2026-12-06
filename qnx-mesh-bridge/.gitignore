@@ -2,6 +2,7 @@
 qnx-mesh-bridge
 test_frame
 test_pq
+gateway_sim
 *.o
 
 # IDE

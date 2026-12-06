@@ -39,6 +39,9 @@ class MeshBridgeService : Service() {
         private const val CHANNEL_ID = "qnx_mesh_bridge_channel"
         private const val NOTIFICATION_ID = 1001
 
+        const val ACTION_START = "io.bridgewise.qnxcompanion.START_BRIDGE"
+        const val ACTION_STOP = "io.bridgewise.qnxcompanion.STOP_BRIDGE"
+
         // Callback interface for the activity to observe state changes
         var onStatusChanged: ((status: String) -> Unit)? = null
         var onFrameCountUpdated: ((received: Int, sent: Int) -> Unit)? = null
@@ -207,11 +210,15 @@ class MeshBridgeService : Service() {
                     reportStatus("Relayed to $peers nearby phones")
                 },
                 callback = BridgewiseMesh.FrameCallback { replyBytes ->
-                    if (replyBytes != null) {
-                        udpListener.sendReply(replyBytes, senderAddress, senderPort)
-                        reportStatus("Reply forwarded to QNX bridge (${replyBytes.size} bytes)")
-                    } else {
-                        reportStatus("No reply received (timeout)")
+                    // FrameCallback is not a suspend context; launch a coroutine
+                    // so we can call the suspend sendReply function.
+                    serviceScope.launch {
+                        if (replyBytes != null) {
+                            udpListener.sendReply(replyBytes, senderAddress, senderPort)
+                            reportStatus("Reply forwarded to QNX bridge (${replyBytes.size} bytes)")
+                        } else {
+                            reportStatus("No reply received (timeout)")
+                        }
                     }
                 }
             )
@@ -279,12 +286,4 @@ class MeshBridgeService : Service() {
         manager.notify(NOTIFICATION_ID, buildNotification(text))
     }
 
-    // -------------------------------------------------------------------------
-    // Intent actions
-    // -------------------------------------------------------------------------
-
-    companion object Actions {
-        const val ACTION_START = "io.bridgewise.qnxcompanion.START_BRIDGE"
-        const val ACTION_STOP = "io.bridgewise.qnxcompanion.STOP_BRIDGE"
-    }
 }

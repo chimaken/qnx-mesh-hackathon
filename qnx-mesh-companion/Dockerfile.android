@@ -39,8 +39,8 @@ WORKDIR /app
 # Mount the companion app at /app and the SDK at /mesh-sdk.
 # Override bridgewiseMeshSdkDir to point at the mounted SDK.
 ENTRYPOINT ["bash", "-c", \
-  "chmod +x gradlew 2>/dev/null; \
-   ./gradlew :app:assembleDebug --no-daemon \
+  "sed -i 's/\\r$//' gradlew 2>/dev/null; chmod +x gradlew 2>/dev/null; \
+   bash gradlew :app:assembleDebug --no-daemon \
      -PbridgewiseMeshSdkDir=/mesh-sdk/android \
      -Dorg.gradle.jvmargs='-Xmx1536m' \
-     2>&1 | tail -40"]
+     2>&1 | tail -50"]

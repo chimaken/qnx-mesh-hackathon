@@ -93,7 +93,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         val intent = Intent(this, MeshBridgeService::class.java).apply {
-            action = MeshBridgeService.Actions.ACTION_START
+            action = MeshBridgeService.ACTION_START
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -108,7 +108,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun stopBridge() {
         val intent = Intent(this, MeshBridgeService::class.java).apply {
-            action = MeshBridgeService.Actions.ACTION_STOP
+            action = MeshBridgeService.ACTION_STOP
         }
         startService(intent)
         updateUi(false)

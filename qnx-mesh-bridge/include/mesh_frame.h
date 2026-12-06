@@ -33,10 +33,14 @@ extern "C" {
 
 /* Protocol constants */
 #define MESH_VERSION_ROUTED     0x02
+
+/* Message types. The bridge only ever emits REQUEST; the others are part of
+ * the wire protocol and are kept so this header documents the enum in full.
+ * They are not used by this bridge. */
 #define MESH_TYPE_REQUEST       0x01
-#define MESH_TYPE_RESPONSE      0x02
-#define MESH_TYPE_ACK           0x03
-#define MESH_TYPE_BEACON        0x04
+#define MESH_TYPE_RESPONSE      0x02  /* reserved: emitted by the Cloud, not here */
+#define MESH_TYPE_ACK           0x03  /* reserved */
+#define MESH_TYPE_BEACON        0x04  /* reserved */
 
 #define MESH_HEADER_LEN         56
 #define MESH_DEST_ID_LEN        8
@@ -50,16 +54,14 @@ extern "C" {
 
 /* HKDF info strings (wire format, unchanged from v1) */
 #define MESH_HKDF_INFO          "lorapay-mesh-v1"
+/* Used by the Cloud when it seals a reply to a node that sent "v": 2.
+ * The bridge is send-only, so it does not use this constant. */
 #define MESH_HKDF_INFO_REPLY_V2 "lorapay-mesh-v2/reply"
 
 /* Envelope layout */
 #define MESH_EPHEM_PUBKEY_LEN   33
 #define MESH_NONCE_LEN          12
 #define MESH_GCM_TAG_LEN        16
-
-/* ECDSA P-256 order for low-S normalization */
-#define MESH_SECP256R1_N_HALF_HEX \
-    "7fffffffffffffff800000007fffffffffffffffde737d56d38bcf4279dce5617e3192a8"
 
 /*
  * V2 Routed Frame structure.

@@ -16,7 +16,9 @@
 extern "C" {
 #endif
 
-/* BLE service UUID for Bridgewise Mesh */
+/* BLE service UUID for Bridgewise Mesh.
+ * Documentation only: the BLE transport is a stub, so nothing references this
+ * constant yet. The Android companion's GATT server uses the same UUID. */
 #define MESH_BLE_SERVICE_UUID "6c6f7261-7061-7900-6d65-736800000001"
 
 /* Transport type */

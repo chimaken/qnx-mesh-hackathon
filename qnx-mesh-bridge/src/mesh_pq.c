@@ -124,6 +124,18 @@ int mesh_pq_pubkey(const mesh_pq_keypair_t *kp, uint8_t *out, size_t out_max)
 #endif
 }
 
+int mesh_pq_export_sk(const mesh_pq_keypair_t *kp, uint8_t *out, size_t out_max)
+{
+#ifdef MESH_PQ_ENABLED
+    if (!kp || !kp->has_keys || out_max < MESH_PQ_MLKEM768_SK_LEN) return -1;
+    memcpy(out, kp->sk, MESH_PQ_MLKEM768_SK_LEN);
+    return 0;
+#else
+    (void)kp; (void)out; (void)out_max;
+    return -1;
+#endif
+}
+
 #ifdef MESH_PQ_ENABLED
 /* Internal: HKDF-SHA256 to derive a 32-byte AES key from the KEM shared secret */
 static int derive_aes_key(const uint8_t *shared_secret, size_t ss_len,

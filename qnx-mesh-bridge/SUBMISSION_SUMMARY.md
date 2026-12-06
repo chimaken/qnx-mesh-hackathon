@@ -27,7 +27,7 @@ The entire relay chain works offline. No infrastructure is required beyond the p
 ### Data Flow
 
 1. **Sensor Read**: `qnx-mesh-bridge` generates or reads telemetry (e.g., heart-rate BPM from a simulated patient monitor). On real QNX hardware, this would come from a QNX resource manager or IPC message channel (`MsgSend`/`MsgReceive`).
-2. **Frame Encoding**: The telemetry JSON is base64-encoded into an `app_data` body, then wrapped in the Bridgewise Mesh v2 envelope plaintext format (`{"ik":"...","seq":N,"op":"app_data","v":2,"body":"...","ct":"application/json"}`).
+2. **Frame Encoding**: The telemetry JSON is base64-encoded into an `app_data` body, then wrapped in the Bridgewise Mesh v2 envelope plaintext format (`{"ik":"...","seq":N,"op":"app_data","v":2,"sk":"...","body":"...","ct":"application/json"}`).
 3. **ECIES Seal**: An ephemeral P-256 keypair is generated. ECDH key agreement with the recipient's public key produces a shared secret. HKDF-SHA256 (salt=packet_id, info=`lorapay-mesh-v1`) derives a 256-bit AES key. AES-256-GCM encrypts the plaintext with AAD = packet_id || originator_id.
 4. **Envelope Assembly**: compressed ephemeral pubkey (33 bytes) || nonce (12 bytes) || ciphertext+tag.
 5. **Frame Header**: 56-byte v1 header with version byte set to 0x02, followed by 8-byte dest_id (organisation routing ID).

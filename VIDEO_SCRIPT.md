@@ -44,20 +44,28 @@ Before you hit record, have these running and visible:
 **Visual:** Terminal. Run the bridge command. Show the first few lines of output appearing every 5 seconds.
 
 ```bash
-./qnx-mesh-bridge -d b1d9e4a7c2f80316 -h 192.168.1.100 -p 9876 -i 5 -n 6
+./qnx-mesh-bridge -d b1d9e4a7c2f80316 -h 192.168.1.100 -p 9876 -k node_key.pem -i 5 -n 6
 ```
 
 **What the audience sees in the terminal:**
 ```
-[bridge] Organisation dest_id: b1d9e4a7c2f80316
-[bridge] Transport: UDP -> 192.168.1.100:9876
-[bridge] Interval: 5s, Max readings: 6
-[bridge] Generated node keypair
-[bridge] Loaded cloud public key
+=== Bridgewise Mesh QNX Bridge ===
+Track: Developer Tooling and Host Tools
+Dest ID:  b1d9e4a7c2f80316
+Transport: UDP
+Target:    192.168.1.100:9876
+Interval:  5s
+==================================
+
+[bridge] Node key loaded from node_key.pem
+[bridge] Using built-in Cloud public key (override with -R)
 [bridge] Starting telemetry loop...
-[sensor] Heart rate: 74 bpm | Patient: P001
-[bridge] Frame #1 encoded: 343 bytes
-[bridge] Frame #1 sent via UDP (343 bytes)
+
+[sensor] HR=74.0 bpm | ts=1796552828000 | normal
+[bridge] Sent v2 frame: 423 bytes (seq=1)
+
+[sensor] HR=70.0 bpm | ts=1796552833000 | normal
+[bridge] Sent v2 frame: 423 bytes (seq=2)
 ```
 
 **Narration:**

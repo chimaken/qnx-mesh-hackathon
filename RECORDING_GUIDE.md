@@ -27,7 +27,7 @@ Open Android Studio, open the `qnx-mesh-companion/` project, sync Gradle, and bu
 
 ### 1.3 Prepare the relay phone
 
-Take **Phone B** (a second Android device). Install any app that embeds the Bridgewise Mesh SDK — the Lorapay app works if you have a test build, or use a minimal relay test app from `mesh-sdk/android/mesh-android`. Enable Bluetooth and ensure the mesh relay service is running.
+Take **Phone B** (a second Android device). Install any app that embeds the Bridgewise Mesh SDK — the Lorapay app works if you have a test build. Note that `mesh-sdk/android/mesh-android` is an SDK library module, not a runnable app, so it cannot be installed directly; you need an app that embeds it. Enable Bluetooth and ensure the mesh relay service is running.
 
 ### 1.4 Open the cloud dashboard
 
@@ -110,7 +110,7 @@ Run through the entire flow once without recording:
    ```bash
    ./qnx-mesh-bridge -d b1d9e4a7c2f80316 -h <phone_a_tether_ip> -p 9876 -i 5 -n 3
    ```
-3. Watch the terminal output. You should see heart-rate readings every 5 seconds and "Frame sent via UDP" messages.
+3. Watch the terminal output. You should see a `[sensor] HR=...` line every 5 seconds, each followed by `[bridge] Sent v2 frame: N bytes (seq=N)`.
 4. Check Phone A's companion app. The "Frames Received" counter should increment.
 5. Check Phone B. If the SDK relay is active, it should show relay activity in logs.
 6. Check Device C (dashboard/webhook receiver). You should see incoming JSON payloads with base64-encoded heart-rate data.

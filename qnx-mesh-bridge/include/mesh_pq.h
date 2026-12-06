@@ -63,6 +63,13 @@ void mesh_pq_free(mesh_pq_keypair_t *kp);
 int mesh_pq_pubkey(const mesh_pq_keypair_t *kp, uint8_t *out, size_t out_max);
 
 /*
+ * Extract the secret key (decapsulation key) as raw bytes.
+ * out must be at least MESH_PQ_MLKEM768_SK_LEN bytes.
+ * Returns 0 on success, -1 on error or if PQ not compiled in.
+ */
+int mesh_pq_export_sk(const mesh_pq_keypair_t *kp, uint8_t *out, size_t out_max);
+
+/*
  * Seal plaintext with hybrid PQ + symmetric encryption:
  *   1. ML-KEM-768 encapsulate to recipient's public key → shared_secret + ciphertext
  *   2. HKDF-SHA256(salt=NULL, info="bwmesh-pq-v1", ikm=shared_secret) → 32-byte AES key

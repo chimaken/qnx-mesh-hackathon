@@ -23,7 +23,7 @@ A C11 program that simulates a QNX medical device (patient monitor) and bridges 
 | `qnx-mesh-bridge/include/mesh_transport.h` + `src/mesh_transport.c` | Output transports. UDP socket implementation (cross-platform with Winsock/POSIX) sends sealed frames as raw datagrams to the companion app. BLE HCI advertisement transport is stubbed with the correct service UUID (`6c6f7261-7061-7900-6d65-736800000001`) ready for BlueZ integration on Linux test boards. |
 | `qnx-mesh-bridge/src/main.c` | CLI entry point. Parses arguments (dest_id, host, port, interval, key paths, reading count, transport selection). Orchestrates the pipeline: generate sensor reading → build app_data JSON → create ephemeral keypair → seal envelope via ECIES → assemble v2 routed frame → sign with ECDSA P-256 low-S → emit via transport. Runs every N seconds (default 5). |
 | `qnx-mesh-bridge/tests/test_frame.c` | Unit tests validating encode/decode against `mesh-sdk/protocol/routed-vectors.json`. Tests header packing, dest_id placement, signing input zeroing, AAD computation, sensor JSON encoding, crypto key generation, and sign/verify round-trips. |
-| `qnx-mesh-bridge/Makefile` | Build system targeting gcc/g++ with OpenSSL 3.x. Targets: `all`, `test`, `clean`. |
+| `qnx-mesh-bridge/Makefile` | Build system targeting gcc (C11) with OpenSSL 3.x. Targets: `all`, `test`, `test-frame`, `test-pq`, `example`, `clean`. |
 
 **Protocol compliance:** The frame codec was ported directly from `mesh-sdk/protocol/reference/lorapay_mesh_v1.py` and `bridgewise_routed.py`. Every byte offset, field width, endianness, and cryptographic operation matches the Python reference implementation. Test vectors from `routed-vectors.json` serve as ground truth.
 
@@ -36,7 +36,7 @@ A minimal Android app that receives sealed frames from the bridge and injects th
 | File | Purpose |
 |---|---|
 | `qnx-mesh-companion/app/src/main/java/io/bridgewise/qnxcompanion/UdpFrameListener.kt` | Coroutine-based UDP listener bound to port 9876. Receives raw datagrams (each one complete v2 mesh frame), tracks counters, and passes frames to a callback for mesh injection. Sends reply frames back to the bridge's IP/port. |
-| `qnx-mesh-companion/app/src/main/java/io/bridgewise/qnxcompanion/MeshBridgeService.kt` | Android foreground service. Initializes `BridgewiseMesh.init()` with the test app key and cloud URL. Starts UdpFrameListener. For each received frame, calls `BridgewiseMesh.sendFrame()` with the SDK's relay pipeline. Creates a notification channel for persistent background operation. Stores counters in SharedPreferences for the UI. |
+| `qnx-mesh-companion/app/src/main/java/io/bridgewise/qnxcompanion/MeshBridgeService.kt` | Android foreground service. Initializes `BridgewiseMesh.init()` with the test app key and cloud URL. Starts UdpFrameListener. For each received frame, calls `BridgewiseMesh.sendFrame()` with the SDK's relay pipeline. Creates a notification channel for persistent background operation. Pushes frame counters and status to the activity through static callbacks registered in `MainActivity.onResume()`. |
 | `qnx-mesh-companion/app/src/main/java/io/bridgewise/qnxcompanion/MainActivity.kt` | Dashboard UI. Start/Stop buttons control the bridge service. Shows connection status, frames received count, replies sent count. Handles runtime permission requests (INTERNET, BLUETOOTH_SCAN, BLUETOOTH_CONNECT, ACCESS_FINE_LOCATION, POST_NOTIFICATIONS). |
 | `qnx-mesh-companion/app/src/main/res/layout/activity_main.xml` | Material Design layout with status text, counter labels, start/stop buttons, and descriptive footer showing the BLE UUID. |
 | `qnx-mesh-companion/app/build.gradle.kts` | Targets SDK 34, min SDK 24 (Android 7+). Depends on `io.bridgewise:mesh-android` via composite build. Uses Kotlin coroutines, AndroidX lifecycle, view binding. |
@@ -85,7 +85,7 @@ A minimal Android app that receives sealed frames from the bridge and injects th
 The bridge is designed as a QNX host utility following the QNX SDP 8.0 architecture:
 
 - **IPC model:** On real QNX hardware, the sensor feed would be read via QNX message passing (`MsgSend`/`MsgReceive`) or a QNX resource manager. Our simulated sensor mirrors this pattern as a function-call interface that a real QNX IPC channel would wrap.
-- **Cross-compilation:** The Makefile targets gcc/g++ and compiles on Linux x86_64, which is the standard QNX development workflow (build on host, deploy to target or QEMU).
+- **Cross-compilation:** The Makefile targets gcc (C11) and compiles on Linux x86_64, which is the standard QNX development workflow (build on host, deploy to target or QEMU).
 - **QNX Everywhere:** The project uses the free QNX SDP 8.0 non-commercial license provided through the hackathon's QNX Everywhere initiative.
 - **Resource Manager compatibility:** The frame output design allows plugging into a QNX resource manager path (e.g., `/dev/mesh0`) for native QNX process integration.
 

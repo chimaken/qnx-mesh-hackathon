@@ -206,6 +206,123 @@ static void test_sign_verify_vectors(void)
     mesh_keypair_free(pub);
 }
 
+/* Test: seal then open round-trips, and the decrypt path rejects tampering.
+ * mesh_open() is the reply path's decryptor; the bridge itself only seals, so
+ * without this test the decrypt code has no coverage at all. */
+static void test_seal_open_roundtrip(void)
+{
+    printf("\n[test_seal_open_roundtrip]\n");
+
+    /* Recipient keypair: mesh_open() needs its private key, mesh_seal() its
+     * public key. Load the same pair for both roles. */
+    const char *priv_pem =
+        "-----BEGIN PRIVATE KEY-----\n"
+        "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgERERERERERERERER\n"
+        "ERERERERERERERERERERERERERGhRANCAAQCF+YX8LZEOSgnj5aZnmmiOk8sFSvf\n"
+        "bWzfZuW4AoLU7RlKfevLl3EtLdo8qFqodlpW9F/HWFmWUvKJfGUwbleU\n"
+        "-----END PRIVATE KEY-----\n";
+    const char *pub_pem =
+        "-----BEGIN PUBLIC KEY-----\n"
+        "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEAhfmF/C2RDkoJ4+WmZ5pojpPLBUr\n"
+        "321s32bluAKC1O0ZSn3ry5dxLS3aPKhaqHZaVvRfx1hZllLyiXxlMG5XlA==\n"
+        "-----END PUBLIC KEY-----\n";
+
+    mesh_keypair_t *recipient_priv = mesh_keypair_load_pem(priv_pem, strlen(priv_pem));
+    mesh_keypair_t *recipient_pub = mesh_keypair_load_pem(pub_pem, strlen(pub_pem));
+    ASSERT(recipient_priv != NULL, "load recipient private key");
+    ASSERT(recipient_pub != NULL, "load recipient public key");
+    if (!recipient_priv || !recipient_pub) {
+        mesh_keypair_free(recipient_priv);
+        mesh_keypair_free(recipient_pub);
+        return;
+    }
+
+    mesh_keypair_t *ephemeral = mesh_keypair_generate();
+    ASSERT(ephemeral != NULL, "generate ephemeral keypair");
+    if (!ephemeral) {
+        mesh_keypair_free(recipient_priv);
+        mesh_keypair_free(recipient_pub);
+        return;
+    }
+
+    /* Realistic app_data payload, as mesh_sensor_build_app_data() produces. */
+    const char *plaintext =
+        "{\"ik\":\"qnx_bridge_001\",\"seq\":1,\"op\":\"app_data\",\"v\":2,"
+        "\"sk\":\"sess_key_01\",\"body\":\"eyJ2YWx1ZSI6NzQuNX0=\","
+        "\"ct\":\"application/json\"}";
+    size_t pt_len = strlen(plaintext);
+
+    uint8_t packet_id[16];
+    memset(packet_id, 0x42, sizeof(packet_id));
+    uint8_t aad[24];
+    memset(aad, 0x11, sizeof(aad));
+    uint8_t nonce[12];
+    memset(nonce, 0x7A, sizeof(nonce));
+
+    uint8_t envelope[MESH_MAX_FRAME_LENGTH];
+    int env_len = mesh_seal((const uint8_t *)plaintext, pt_len,
+                            recipient_pub, ephemeral,
+                            packet_id, aad, sizeof(aad),
+                            nonce, "lorapay-mesh-v1",
+                            envelope, sizeof(envelope));
+    ASSERT(env_len > 0, "mesh_seal succeeds");
+    ASSERT((size_t)env_len == pt_len + MESH_EPHEM_PUBKEY_LEN +
+                               MESH_NONCE_LEN + MESH_GCM_TAG_LEN,
+           "envelope length = plaintext + 33 + 12 + 16");
+
+    /* Round-trip: the recipient recovers the exact plaintext. */
+    uint8_t recovered[MESH_MAX_FRAME_LENGTH];
+    int rec_len = mesh_open(envelope, (size_t)env_len, recipient_priv,
+                            packet_id, aad, sizeof(aad),
+                            "lorapay-mesh-v1",
+                            recovered, sizeof(recovered));
+    ASSERT(rec_len == (int)pt_len, "mesh_open returns original length");
+    ASSERT(memcmp(recovered, plaintext, pt_len) == 0,
+           "mesh_open recovers the exact plaintext");
+
+    /* Wrong AAD must fail: it is bound into the GCM tag. */
+    uint8_t bad_aad[24];
+    memcpy(bad_aad, aad, sizeof(aad));
+    bad_aad[0] ^= 0xFF;
+    int bad_len = mesh_open(envelope, (size_t)env_len, recipient_priv,
+                            packet_id, bad_aad, sizeof(bad_aad),
+                            "lorapay-mesh-v1",
+                            recovered, sizeof(recovered));
+    ASSERT(bad_len < 0, "mesh_open rejects a wrong AAD");
+
+    /* Wrong HKDF info must fail: it changes the derived AES key. */
+    int wrong_info = mesh_open(envelope, (size_t)env_len, recipient_priv,
+                               packet_id, aad, sizeof(aad),
+                               "lorapay-mesh-v2/reply",
+                               recovered, sizeof(recovered));
+    ASSERT(wrong_info < 0, "mesh_open rejects a wrong HKDF info string");
+
+    /* Tampered ciphertext must fail GCM authentication. */
+    uint8_t tampered[MESH_MAX_FRAME_LENGTH];
+    memcpy(tampered, envelope, (size_t)env_len);
+    tampered[MESH_EPHEM_PUBKEY_LEN + MESH_NONCE_LEN + 4] ^= 0xFF;
+    int tamper_len = mesh_open(tampered, (size_t)env_len, recipient_priv,
+                               packet_id, aad, sizeof(aad),
+                               "lorapay-mesh-v1",
+                               recovered, sizeof(recovered));
+    ASSERT(tamper_len < 0, "mesh_open rejects tampered ciphertext");
+
+    /* A different recipient key must not decrypt. */
+    mesh_keypair_t *mallory = mesh_keypair_generate();
+    if (mallory) {
+        int mallory_len = mesh_open(envelope, (size_t)env_len, mallory,
+                                    packet_id, aad, sizeof(aad),
+                                    "lorapay-mesh-v1",
+                                    recovered, sizeof(recovered));
+        ASSERT(mallory_len < 0, "mesh_open rejects the wrong recipient key");
+        mesh_keypair_free(mallory);
+    }
+
+    mesh_keypair_free(ephemeral);
+    mesh_keypair_free(recipient_priv);
+    mesh_keypair_free(recipient_pub);
+}
+
 int main(void)
 {
     printf("=== Bridgewise Mesh QNX Bridge - Test Suite ===\n");
@@ -215,6 +332,7 @@ int main(void)
     test_sensor_json();
     test_crypto_keygen();
     test_sign_verify_vectors();
+    test_seal_open_roundtrip();
 
     printf("\n===================================\n");
     printf("Results: %d/%d passed\n", tests_passed, tests_run);

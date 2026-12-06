@@ -1,0 +1,46 @@
+# Dockerfile for building qnx-mesh-companion in a constrained-memory environment.
+#
+# Usage (from qnx-mesh-hackathon root):
+#   docker build -f qnx-mesh-companion/Dockerfile.android \
+#     -v $(pwd)/qnx-mesh-companion:/app \
+#     -v $(pwd)/../mesh-sdk:/mesh-sdk \
+#     -t qnx-android-build .
+#
+# Or run directly:
+#   docker run --rm --memory=4g \
+#     -v $(pwd)/qnx-mesh-companion:/app \
+#     -v /path/to/mesh-sdk:/mesh-sdk \
+#     qnx-android-build
+
+FROM eclipse-temurin:17-jdk-jammy
+
+ENV ANDROID_HOME=/opt/android-sdk
+ENV ANDROID_SDK_ROOT=/opt/android-sdk
+ENV PATH="${ANDROID_HOME}/cmdline-tools/latest/bin:${ANDROID_HOME}/platform-tools:${PATH}"
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        unzip wget \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install Android SDK command-line tools
+RUN mkdir -p ${ANDROID_HOME}/cmdline-tools && \
+    wget -q https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -O /tmp/cmdtools.zip && \
+    unzip -q /tmp/cmdtools.zip -d ${ANDROID_HOME}/cmdline-tools && \
+    mv ${ANDROID_HOME}/cmdline-tools/cmdline-tools ${ANDROID_HOME}/cmdline-tools/latest && \
+    rm /tmp/cmdtools.zip
+
+# Accept licenses and install required SDK components
+RUN yes | sdkmanager --licenses >/dev/null 2>&1 && \
+    sdkmanager "platforms;android-36" "build-tools;35.0.0" "platform-tools" >/dev/null 2>&1
+
+WORKDIR /app
+
+# The entrypoint runs the Gradle build.
+# Mount the companion app at /app and the SDK at /mesh-sdk.
+# Override bridgewiseMeshSdkDir to point at the mounted SDK.
+ENTRYPOINT ["bash", "-c", \
+  "chmod +x gradlew 2>/dev/null; \
+   ./gradlew :app:assembleDebug --no-daemon \
+     -PbridgewiseMeshSdkDir=/mesh-sdk/android \
+     -Dorg.gradle.jvmargs='-Xmx1536m' \
+     2>&1 | tail -40"]

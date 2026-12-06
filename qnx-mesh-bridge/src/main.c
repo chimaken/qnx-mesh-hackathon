@@ -79,7 +79,7 @@ static void print_usage(const char *prog)
     printf("  -n <count>      Max readings to send (0=infinite)\n");
     printf("  -t              Use BLE transport (stub)\n");
     printf("  --pq            Enable post-quantum inner encryption (ML-KEM-768)\n");
-    printf("  -Q <path>       Where to write the generated PQ public key\n");
+    printf("  -Q <path>       Where to write the generated PQ keypair (pk+sk)\n");
     printf("  --help          Show this help\n");
 }
 
@@ -103,7 +103,7 @@ static int parse_args(int argc, char **argv, bridge_config_t *cfg)
     cfg->port = DEFAULT_PORT;
     cfg->interval_sec = DEFAULT_INTERVAL;
     cfg->max_readings = 0;
-    strncpy(cfg->pq_key_path, "pq_recipient.pub", sizeof(cfg->pq_key_path) - 1);
+    strncpy(cfg->pq_key_path, "pq_recipient.key", sizeof(cfg->pq_key_path) - 1);
 
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--help") == 0) {
@@ -237,7 +237,7 @@ static int build_sealed_frame(const mesh_sensor_reading_t *reading,
     int env_len = mesh_seal(payload_to_seal, payload_len,
                             cloud_pubkey, ephemeral,
                             frame.packet_id, aad, sizeof(aad),
-                            nonce, "lorapay-mesh-v1",
+                            nonce, MESH_HKDF_INFO,
                             envelope, sizeof(envelope));
     mesh_keypair_free(ephemeral);
 
@@ -372,12 +372,16 @@ int main(int argc, char **argv)
 
     /* Optional post-quantum recipient key.
      *
-     * The recipient organisation's ML-KEM public key is supplied via -Q <file>.
-     * For the demo, if no key file exists we generate a keypair and write both
-     * halves to disk, so the recipient can actually open the sealed payloads.
-     * Generating a fresh key per run without persisting it would produce
-     * frames that nobody can ever decrypt. */
+     * The bridge seals payloads to the recipient's ML-KEM public key. For the
+     * demo we generate a keypair and persist BOTH halves via -Q <file>, so the
+     * recipient can load the secret key with mesh_pq_load_sk() and open the
+     * payloads. Writing only the public key would make every frame permanently
+     * undecryptable.
+     *
+     * File layout: pk(1184) || sk(2400)
+     */
     uint8_t pq_pubkey[MESH_PQ_MLKEM768_PK_LEN];
+    uint8_t pq_secretkey[MESH_PQ_MLKEM768_SK_LEN];
     const uint8_t *pq_pk_ptr = NULL;
     mesh_pq_keypair_t *pq_kp = NULL;
 
@@ -390,7 +394,9 @@ int main(int argc, char **argv)
         }
 
         pq_kp = mesh_pq_keygen();
-        if (!pq_kp || mesh_pq_pubkey(pq_kp, pq_pubkey, sizeof(pq_pubkey)) != 0) {
+        if (!pq_kp ||
+            mesh_pq_pubkey(pq_kp, pq_pubkey, sizeof(pq_pubkey)) != 0 ||
+            mesh_pq_export_sk(pq_kp, pq_secretkey, sizeof(pq_secretkey)) != 0) {
             fprintf(stderr, "[bridge] Failed to generate PQ keypair\n");
             mesh_pq_free(pq_kp);
             mesh_keypair_free(node_key);
@@ -399,21 +405,25 @@ int main(int argc, char **argv)
         }
         pq_pk_ptr = pq_pubkey;
 
-        /* Persist the keypair so the recipient side can decapsulate.
-         * mesh_pq_load_sk() requires the secret key; the public key is derived
-         * by the recipient from its own keypair, so we store the secret key. */
+        /* Persist pk || sk so the recipient can decapsulate. */
         FILE *kf = fopen(cfg.pq_key_path, "wb");
         if (kf) {
-            if (fwrite(pq_pubkey, 1, sizeof(pq_pubkey), kf) != sizeof(pq_pubkey)) {
-                fprintf(stderr, "[bridge] WARNING: failed to write PQ public key\n");
+            size_t pk_w = fwrite(pq_pubkey, 1, sizeof(pq_pubkey), kf);
+            size_t sk_w = fwrite(pq_secretkey, 1, sizeof(pq_secretkey), kf);
+            if (pk_w != sizeof(pq_pubkey) || sk_w != sizeof(pq_secretkey)) {
+                fprintf(stderr, "[bridge] WARNING: incomplete PQ keypair written to %s\n",
+                        cfg.pq_key_path);
             }
             fclose(kf);
-            printf("[bridge] PQ public key written to %s\n", cfg.pq_key_path);
+            printf("[bridge] PQ keypair (pk+sk) written to %s\n", cfg.pq_key_path);
         } else {
             fprintf(stderr, "[bridge] WARNING: cannot write %s; "
                             "recipient will not be able to open payloads\n",
                     cfg.pq_key_path);
         }
+
+        /* The secret key is no longer needed in this process. */
+        OPENSSL_cleanse(pq_secretkey, sizeof(pq_secretkey));
 
         printf("[bridge] Post-quantum layer enabled (ML-KEM-768 + AES-256-GCM)\n");
         printf("[bridge] PQ overhead per frame: %d bytes\n", MESH_PQ_OVERHEAD);

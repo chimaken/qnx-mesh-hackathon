@@ -108,9 +108,11 @@ openssl ec -in node_key.pem -pubout -out node_pub.pem
 | `-p <port>` | UDP destination port | `9876` |
 | `-i <sec>` | Sensor read interval | `5` |
 | `-k <path>` | Node private key PEM file for signing | none (zero-filled signature) |
+| `-R <path>` | Recipient public key PEM to seal to | built-in Cloud key |
 | `-n <count>` | Max readings to send (0 = infinite) | `0` |
 | `-t` | Use BLE transport (stub) | UDP |
 | `--pq` | Enable post-quantum inner encryption | off |
+| `-Q <path>` | Where to write the generated PQ keypair | `pq_recipient.key` |
 | `--help` | Show usage | |
 
 ## Post-Quantum Encryption (optional)
@@ -129,7 +131,7 @@ v2 routed frame (compatible with all existing relays)
 
 Sealed payload layout: `pq_magic(4) || mlkem_ciphertext(1088) || nonce(12) || aes_gcm_ct(variable)`
 
-Overhead is 1120 bytes per frame, leaving ~2900 bytes for payload within the 4096-byte limit.
+Overhead is 1120 bytes for the PQ layer. With the 61-byte ECIES envelope, 64-byte routed header and 64-byte signature on top, roughly 2787 bytes remain for the telemetry payload within the 4096-byte frame limit.
 
 ### Building with PQ support
 

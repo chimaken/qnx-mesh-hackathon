@@ -12,7 +12,7 @@ qnx-mesh-hackathon/
 │   ├── include/              # Public headers
 │   ├── src/                  # Implementation + main entry point
 │   ├── tests/                # Unit tests against protocol test vectors
-│   ├── Makefile              # Build system (gcc/g++, OpenSSL 3.x)
+│   ├── Makefile              # Build system (gcc C11, OpenSSL 3.x)
 │   ├── LICENSE               # MIT
 │   └── README.md             # Detailed bridge documentation
 ├── qnx-mesh-companion/       # Android companion app (Kotlin)

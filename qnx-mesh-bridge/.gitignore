@@ -21,5 +21,7 @@ Thumbs.db
 !tests/fixtures/*.pem
 
 # Generated post-quantum key material (never commit)
+pq_recipient.key
 pq_recipient.pub
+*.key
 *.pub

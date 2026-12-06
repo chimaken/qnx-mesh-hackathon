@@ -37,6 +37,7 @@ class MainActivity : AppCompatActivity() {
             )
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 perms += Manifest.permission.BLUETOOTH_SCAN
+                perms += Manifest.permission.BLUETOOTH_ADVERTISE
                 perms += Manifest.permission.BLUETOOTH_CONNECT
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -64,8 +65,25 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        // Refresh counters when returning to the activity
-        refreshCounters()
+        // Register the service callbacks. Without this the dashboard stays at 0
+        // forever: the service pushes counters and status into these static
+        // fields and nothing else reads them.
+        MeshBridgeService.onStatusChanged = { status ->
+            runOnUiThread { tvStatus.text = "Status: $status" }
+        }
+        MeshBridgeService.onFrameCountUpdated = { received, sent ->
+            runOnUiThread {
+                tvFramesReceived.text = "Frames received: $received"
+                tvRepliesSent.text = "Replies sent: $sent"
+            }
+        }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        // Release the callbacks so a destroyed activity is never updated.
+        MeshBridgeService.onStatusChanged = null
+        MeshBridgeService.onFrameCountUpdated = null
     }
 
     private fun startBridge() {
@@ -100,17 +118,6 @@ class MainActivity : AppCompatActivity() {
     private fun updateUi(running: Boolean) {
         btnStart.isEnabled = !running
         btnStop.isEnabled = running
-    }
-
-    private fun refreshCounters() {
-        // Counters are updated via broadcast or binding in a production app.
-        // For the hackathon demo, we just show placeholder values that the
-        // service updates through a shared preference or local broadcast.
-        val prefs = getSharedPreferences("mesh_bridge", MODE_PRIVATE)
-        val received = prefs.getInt("frames_received", 0)
-        val sent = prefs.getInt("replies_sent", 0)
-        tvFramesReceived.text = "Frames received: $received"
-        tvRepliesSent.text = "Replies sent: $sent"
     }
 
     // -------------------------------------------------------------------------

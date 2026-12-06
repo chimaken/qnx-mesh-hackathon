@@ -29,14 +29,32 @@
         android:textColor="#666666"
         android:layout_marginBottom="32dp" />
 
-    <!-- Start/Stop button -->
-    <Button
-        android:id="@+id/btnStartStop"
+    <!-- Start / Stop buttons -->
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="Start Bridge"
-        android:textSize="16sp"
-        android:layout_marginBottom="24dp" />
+        android:orientation="horizontal"
+        android:layout_marginBottom="24dp">
+
+        <Button
+            android:id="@+id/btnStart"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:layout_marginEnd="8dp"
+            android:text="Start Bridge"
+            android:textSize="16sp" />
+
+        <Button
+            android:id="@+id/btnStop"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:layout_marginStart="8dp"
+            android:text="Stop Bridge"
+            android:textSize="16sp"
+            android:enabled="false" />
+    </LinearLayout>
 
     <!-- Status section -->
     <TextView

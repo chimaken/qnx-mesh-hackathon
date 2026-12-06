@@ -1,15 +1,15 @@
 // settings.gradle.kts — qnx-mesh-companion
 //
-// This is the Gradle settings file for the QNX Mesh Companion Android app.
-// It includes the Bridgewise Mesh SDK as a composite build so that changes
-// to the SDK are picked up immediately during hackathon development without
-// publishing artifacts.
+// Includes the Bridgewise Mesh SDK as a composite build.
 //
-// Project layout:
-//   lorapay-project/
-//     mesh-sdk/android/mesh-android/   <-- SDK wrapper (composite include)
-//     mesh-sdk/android/mesh-core/      <-- SDK core (pulled in by mesh-android)
-//     qnx-mesh-companion/              <-- this app
+// The SDK is a two-module Gradle build rooted at `mesh-sdk/android`
+// (rootProject.name = "lorapay-mesh-sdk", modules :mesh-core and :mesh-android).
+// includeBuild() must therefore point at that ROOT, not at the mesh-android
+// subdirectory — pointing at the subdirectory fails because it has no
+// settings.gradle of its own.
+//
+// Override the location with -PbridgewiseMeshSdkDir=<path> or by setting
+// bridgewiseMeshSdkDir in gradle.properties.
 
 pluginManagement {
     repositories {
@@ -32,17 +32,14 @@ rootProject.name = "qnx-mesh-companion"
 include(":app")
 
 // ---------------------------------------------------------------------------
-// Composite build: pull in the mesh-android SDK module directly from the
-// sibling directory so we can depend on it by project coordinates.
-// The mesh-android module itself declares a dependency on mesh-core, which
-// lives at ../mesh-sdk/android/mesh-core/ relative to this file.
+// Composite build: the SDK root, so both :mesh-core and :mesh-android resolve.
 // ---------------------------------------------------------------------------
-includeBuild("../mesh-sdk/android/mesh-android") {
+val meshSdkDir: String = (providers.gradleProperty("bridgewiseMeshSdkDir")
+    .orElse("../mesh-sdk/android")).get()
+
+includeBuild(meshSdkDir) {
     dependencySubstitution {
-        // If the SDK publishes under a known group:name, substitute it here.
-        // Adjust the module string to match the SDK's actual Maven coordinates.
-        substitute(module("io.bridgewise:mesh-android")).using(project(":"))
+        substitute(module("io.bridgewise:mesh-android"))
+            .using(project(":mesh-android"))
     }
 }
-
-</content>

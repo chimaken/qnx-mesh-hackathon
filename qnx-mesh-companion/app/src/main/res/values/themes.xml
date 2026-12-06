@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+      Base theme for the companion app.
+      Uses Material Components so the layout's Button/TextView styling matches
+      the AppCompat parent activity. No custom colours are defined: the app is a
+      status dashboard and does not need a branded palette.
+    -->
+    <style name="Theme.QnxCompanion" parent="Theme.MaterialComponents.Light.DarkActionBar" />
+</resources>

@@ -6,13 +6,17 @@
 // (see settings.gradle.kts for the includeBuild declaration).
 
 plugins {
-    id("com.android.application") version "8.2.2"
-    id("org.jetbrains.kotlin.android") version "1.9.22"
+    // Must match the Bridgewise Mesh SDK's own toolchain (mesh-sdk/android/build.gradle):
+    // AGP 8.11.1 + Kotlin 2.2.0. A lower AGP fails with
+    // "Minimum supported Gradle version is 8.13".
+    id("com.android.application") version "8.11.1"
+    id("org.jetbrains.kotlin.android") version "2.2.0"
 }
 
 android {
     namespace = "io.bridgewise.qnxcompanion"
-    compileSdk = 34
+    // The SDK compiles against SDK 36 (meshCompileSdk in its root build.gradle).
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "io.bridgewise.qnxcompanion"
@@ -46,8 +50,11 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    kotlinOptions {
-        jvmTarget = "17"
+    // Kotlin 2.x replaced the kotlinOptions.jvmTarget string with this DSL.
+    kotlin {
+        compilerOptions {
+            jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+        }
     }
 
     buildFeatures {
@@ -76,5 +83,3 @@ dependencies {
     // Lifecycle components so we can tie the listener to the activity
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.7.0")
 }
-
-</content>

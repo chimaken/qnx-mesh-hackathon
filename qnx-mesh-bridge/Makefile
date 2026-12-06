@@ -59,7 +59,12 @@ TEST_PQ_SRCS = src/mesh_pq.c tests/test_pq.c
 TEST_PQ_OBJS = $(TEST_PQ_SRCS:.c=.o)
 TEST_PQ      = test_pq
 
-.PHONY: all clean test test-frame test-pq info
+# Example receiver (stand-in for companion + relay + gateway + Cloud)
+EXAMPLE_SRCS = $(CORE_SRCS) examples/gateway_sim.c
+EXAMPLE_OBJS = $(EXAMPLE_SRCS:.c=.o)
+EXAMPLE      = gateway_sim
+
+.PHONY: all clean test test-frame test-pq example info
 
 all: info $(TARGET)
 
@@ -101,5 +106,21 @@ $(TEST_PQ): $(TEST_PQ_OBJS)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS)
 
 clean:
-	rm -f $(OBJS) $(TEST_FRAME_OBJS) $(TEST_PQ_OBJS) \
-	      $(TARGET) $(TEST_FRAME) $(TEST_PQ)
+	rm -f $(OBJS) $(TEST_FRAME_OBJS) $(TEST_PQ_OBJS) $(EXAMPLE_OBJS) \
+	      $(TARGET) $(TEST_FRAME) $(TEST_PQ) $(EXAMPLE)
+
+# ---------------------------------------------------------------------
+# Example: end-to-end receiver
+#
+#   make example
+#   ./gateway_sim -k cloud_private.pem -p 9876 &
+#   ./qnx-mesh-bridge -k node_private.pem -R cloud_public.pem \
+#                    -h 127.0.0.1 -p 9876 -i 5 -n 3
+# ---------------------------------------------------------------------
+example: $(EXAMPLE)
+
+$(EXAMPLE): $(EXAMPLE_OBJS)
+	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS)
+
+examples/%.o: examples/%.c
+	$(CC) $(CFLAGS) $(INCLUDES) -c -o $@ $<

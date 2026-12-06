@@ -58,6 +58,7 @@ typedef struct {
     uint16_t port;
     int interval_sec;
     char key_pem_path[256];
+    char recipient_pem_path[256];
     char pq_key_path[256];
     int max_readings;
     int use_ble;
@@ -74,6 +75,7 @@ static void print_usage(const char *prog)
     printf("  -p <port>       UDP port (default: %d)\n", DEFAULT_PORT);
     printf("  -i <interval>   Seconds between readings (default: %d)\n", DEFAULT_INTERVAL);
     printf("  -k <key_pem>    Node private key PEM file for signing\n");
+    printf("  -R <key_pem>    Recipient public key PEM (default: built-in Cloud key)\n");
     printf("  -n <count>      Max readings to send (0=infinite)\n");
     printf("  -t              Use BLE transport (stub)\n");
     printf("  --pq            Enable post-quantum inner encryption (ML-KEM-768)\n");
@@ -117,6 +119,8 @@ static int parse_args(int argc, char **argv, bridge_config_t *cfg)
             cfg->interval_sec = atoi(argv[++i]);
         } else if (strcmp(argv[i], "-k") == 0 && i + 1 < argc) {
             strncpy(cfg->key_pem_path, argv[++i], sizeof(cfg->key_pem_path) - 1);
+        } else if (strcmp(argv[i], "-R") == 0 && i + 1 < argc) {
+            strncpy(cfg->recipient_pem_path, argv[++i], sizeof(cfg->recipient_pem_path) - 1);
         } else if (strcmp(argv[i], "-n") == 0 && i + 1 < argc) {
             cfg->max_readings = atoi(argv[++i]);
         } else if (strcmp(argv[i], "-t") == 0) {
@@ -317,19 +321,53 @@ int main(int argc, char **argv)
     }
 
     /*
-     * For the demo, we use the Cloud's public key from routed-vectors.json
-     * as the recipient. In production, this comes from node registration.
+     * Recipient public key: the Cloud's key, which seals the envelope.
+     * Defaults to the Cloud key from routed-vectors.json so the bridge runs
+     * out of the box; override with -R to seal to your own key pair (required
+     * for the examples/gateway_sim.c end-to-end demo).
      */
-    const char *cloud_pub_pem =
+    const char *default_cloud_pub_pem =
         "-----BEGIN PUBLIC KEY-----\n"
         "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEUadYCDOJjqGxg8vXNQpAmQeMbvHB\n"
         "4Y6XDNdoMDXyXn0BEFInErC1p8/wgWhUhphKlOaDHtrEbnNg+p2DSnqBoQ==\n"
         "-----END PUBLIC KEY-----\n";
-    mesh_keypair_t *cloud_key = mesh_keypair_load_pem(cloud_pub_pem, strlen(cloud_pub_pem));
-    if (!cloud_key) {
-        fprintf(stderr, "[bridge] Failed to load cloud public key\n");
-        mesh_keypair_free(node_key);
-        return 1;
+
+    mesh_keypair_t *cloud_key = NULL;
+    if (cfg.recipient_pem_path[0]) {
+        FILE *rf = fopen(cfg.recipient_pem_path, "rb");
+        if (!rf) {
+            fprintf(stderr, "[bridge] Cannot open recipient key: %s\n", cfg.recipient_pem_path);
+            mesh_keypair_free(node_key);
+            return 1;
+        }
+        fseek(rf, 0, SEEK_END); long rsz = ftell(rf); fseek(rf, 0, SEEK_SET);
+        char *rpem = malloc((size_t)rsz + 1);
+        if (!rpem) { fclose(rf); mesh_keypair_free(node_key); return 1; }
+        if (fread(rpem, 1, (size_t)rsz, rf) != (size_t)rsz) {
+            fclose(rf); free(rpem); mesh_keypair_free(node_key);
+            fprintf(stderr, "[bridge] Failed to read recipient key\n");
+            return 1;
+        }
+        rpem[rsz] = '\0';
+        fclose(rf);
+        cloud_key = mesh_keypair_load_pem(rpem, (size_t)rsz);
+        free(rpem);
+        if (!cloud_key) {
+            fprintf(stderr, "[bridge] Failed to parse recipient key: %s\n",
+                    cfg.recipient_pem_path);
+            mesh_keypair_free(node_key);
+            return 1;
+        }
+        printf("[bridge] Recipient key loaded from %s\n", cfg.recipient_pem_path);
+    } else {
+        cloud_key = mesh_keypair_load_pem(default_cloud_pub_pem,
+                                          strlen(default_cloud_pub_pem));
+        if (!cloud_key) {
+            fprintf(stderr, "[bridge] Failed to load default cloud public key\n");
+            mesh_keypair_free(node_key);
+            return 1;
+        }
+        printf("[bridge] Using built-in Cloud public key (override with -R)\n");
     }
 
     /* Optional post-quantum recipient key.

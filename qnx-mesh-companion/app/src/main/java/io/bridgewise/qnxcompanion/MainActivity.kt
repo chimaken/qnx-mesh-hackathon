@@ -63,6 +63,25 @@ class MainActivity : AppCompatActivity() {
         requestNeededPermissions()
     }
 
+    /**
+     * Polls the service's static counters once a second.
+     *
+     * The push callback in [onResume] is not enough: the activity drops its
+     * callbacks while paused, and the on-screen counter then freezes at its
+     * last value (during an adb screenrecord the window can lose focus).
+     * MeshBridgeService publishes [MeshBridgeService.framesReceived] /
+     * [MeshBridgeService.repliesSent] as @Volatile statics precisely so this
+     * poller can recover the true count at any time.
+     */
+    private val counterPoller = object : Runnable {
+        override fun run() {
+            tvFramesReceived.text = "Frames received: ${MeshBridgeService.framesReceived}"
+            tvRepliesSent.text = "Replies sent: ${MeshBridgeService.repliesSent}"
+            // Re-post on the TextView's handler (main thread), once per second.
+            tvFramesReceived.postDelayed(this, 1000)
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         // Register the service callbacks. Without this the dashboard stays at 0
@@ -77,6 +96,10 @@ class MainActivity : AppCompatActivity() {
                 tvRepliesSent.text = "Replies sent: $sent"
             }
         }
+        // Belt and braces: also poll the static counters so the dashboard
+        // catches up even if a pushed update was missed.
+        tvFramesReceived.removeCallbacks(counterPoller)
+        tvFramesReceived.postDelayed(counterPoller, 250)
     }
 
     override fun onPause() {
@@ -84,6 +107,7 @@ class MainActivity : AppCompatActivity() {
         // Release the callbacks so a destroyed activity is never updated.
         MeshBridgeService.onStatusChanged = null
         MeshBridgeService.onFrameCountUpdated = null
+        tvFramesReceived.removeCallbacks(counterPoller)
     }
 
     private fun startBridge() {

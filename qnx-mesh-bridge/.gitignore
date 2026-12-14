@@ -5,6 +5,9 @@ test_pq
 gateway_sim
 *.o
 
+# Demo recording scratch (written by scripts/record-demo.*)
+bridge-output.txt
+
 # IDE
 .idea/
 .vscode/

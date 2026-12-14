@@ -28,11 +28,18 @@ android {
         // The UDP port the companion listens on for frames from the QNX bridge.
         buildConfigField("int", "UDP_LISTEN_PORT", "9876")
 
-        // Default mesh backend URL used during SDK init.
-        buildConfigField("String", "MESH_BASE_URL", "\"https://mesh.lorapay.io\"")
+        // Mesh backend URL used during SDK init. Override for a local Cloud:
+        //   ./gradlew assembleDebug -PmeshBaseUrl=http://192.168.43.132:8100
+        val meshBaseUrl = (project.findProperty("meshBaseUrl") as String?)
+            ?: "https://mesh.lorapay.io"
+        buildConfigField("String", "MESH_BASE_URL", "\"$meshBaseUrl\"")
 
-        // Test app key for hackathon demo. Replace with a real key for production.
-        buildConfigField("String", "MESH_APP_KEY", "\"mk_test_hackathon_demo_key\"")
+        // App key identifying this app to the Cloud. It is public by design —
+        // it ships inside the APK. Override for a local Cloud:
+        //   ./gradlew assembleDebug -PmeshAppKey=mk_live_...
+        val meshAppKey = (project.findProperty("meshAppKey") as String?)
+            ?: "mk_test_hackathon_demo_key"
+        buildConfigField("String", "MESH_APP_KEY", "\"$meshAppKey\"")
     }
 
     buildTypes {

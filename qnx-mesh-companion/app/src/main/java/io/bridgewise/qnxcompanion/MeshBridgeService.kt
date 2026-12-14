@@ -45,6 +45,19 @@ class MeshBridgeService : Service() {
         // Callback interface for the activity to observe state changes
         var onStatusChanged: ((status: String) -> Unit)? = null
         var onFrameCountUpdated: ((received: Int, sent: Int) -> Unit)? = null
+
+        /**
+         * Latest counters, published by the service.
+         *
+         * The activity polls these rather than relying only on the push
+         * callback: when the phone screen sleeps the activity is paused and
+         * drops its callbacks, so a pushed-only counter freezes on screen
+         * while frames keep arriving.
+         */
+        @Volatile
+        var framesReceived: Int = 0
+        @Volatile
+        var repliesSent: Int = 0
     }
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -240,10 +253,12 @@ class MeshBridgeService : Service() {
             while (isRunning) {
                 kotlinx.coroutines.delay(1000)
                 if (::udpListener.isInitialized) {
-                    onFrameCountUpdated?.invoke(
-                        udpListener.framesReceived,
-                        udpListener.repliesSent
-                    )
+                    val received = udpListener.framesReceived
+                    val sent = udpListener.repliesSent
+                    // Publish for the activity to poll, and push to it too.
+                    framesReceived = received
+                    repliesSent = sent
+                    onFrameCountUpdated?.invoke(received, sent)
                 }
             }
         }

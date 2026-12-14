@@ -4,6 +4,129 @@ This guide walks you through setting up, recording, and editing the hackathon de
 
 ---
 
+## Automated recording (recommended — three panels in one clip)
+
+If you have at least one Android phone, you don't need OBS for the phone shot.
+The scripts in `scripts/` do the whole flow for you and produce a single
+composited MP4 with three panels:
+
+```
++----------------+----------------+
+| companion phone| gateway phone  |
+| (receives      | (BLE relay,    |
+|  frames over   |  has internet) |
+|  USB, counter  |                |
+|  climbs)       |                |
++----------------+----------------+
+| bridge terminal output          |
++---------------------------------+
+```
+
+Flow: install APK → grant permissions → launch app on both phones → prepare
+the USB forwarder helper, Docker image and bridge binary (none of this eats
+into the clip) → start recording → tap **Start Bridge** → run the C bridge
+(Docker) sending frames to the phone over USB → tap **Stop Bridge** →
+composite the three panels with ffmpeg → save
+`recordings/demo-<timestamp>.mp4`. Logs land in
+`recordings/logs-<timestamp>/` (`bridge.log`, `forwarder.log`, `ffmpeg.log`).
+
+**How frames reach the phone over USB.** `adb reverse` and `adb forward`
+tunnel TCP only, so the bridge's UDP frames cannot travel that way.
+`scripts/udp-over-adb.py` solves it: it listens for UDP on the PC,
+base64-encodes each datagram and streams it into an `adb shell` session
+running the on-device helper `UdpSend` (`dalvikvm` + `classes.dex`), which
+re-sends it as UDP to `127.0.0.1:9876` on the phone. Docker reaches the PC
+listener via `host.docker.internal`. No Wi-Fi, no LAN, no root needed.
+
+**How the terminal panel is made.** The bridge log is a static file by the
+time the video is composited, so `scripts/terminal-panels.py` turns it into
+a sequence of terminal "states" (banner first, then each sensor reading as
+it happened) and an ffmpeg `drawtext` chain that reveals them in step with
+the bridge run — the bottom panel reads like a live terminal. Note: panel
+text files must not end with a blank line, or ffmpeg drawtext silently
+renders nothing (the generator takes care of this).
+
+**One-time tool install (already done on the dev machine):**
+
+```powershell
+winget install --id Genymobile.scrcpy -e   # scrcpy 5.0.1 (optional recorder)
+winget install --id Gyan.FFmpeg -e         # ffmpeg 9.1 (compositing / export)
+winget install --id Python.Python.3.13 -e  # python 3.13 (USB forwarder)
+```
+
+`adb` ships with the Android SDK (`%LOCALAPPDATA%\Android\Sdk\platform-tools\`);
+the scripts find it automatically. `--recorder adb` (the default) records with
+on-device `adb screenrecord`, which works reliably on two phones at once —
+two scrcpy instances crash each other's GPU/SDL context on this machine.
+
+The on-device helper (`classes.dex`) is built on demand by the recording
+script — no manual step needed. It needs a JDK 17 and Android SDK
+build-tools (`scripts/udp-send-src/build-dex.sh`).
+
+**Before recording:** connect both phones by USB, enable USB debugging
+(Settings → Developer options), accept the RSA prompts, wake the screens.
+Verify:
+
+```
+adb devices        # both phones listed as "device"
+```
+
+> If a phone still has an app build from another machine, `adb install -r`
+> fails with `INSTALL_FAILED_UPDATE_INCOMPATIBLE` (different debug
+> keystore). Fix: `adb uninstall io.bridgewise.qnxcompanion` once, then let
+> the script install.
+
+**Record (Git Bash — recommended on this machine):**
+
+```bash
+# companion = the offline phone that receives frames over USB
+# gateway   = the online phone the companion relays to over BLE
+bash scripts/record-demo.sh \
+  --serial <companion-serial> \
+  --gateway <gateway-serial> \
+  --seconds 30 --interval 3 --count 0
+```
+
+**Record (Windows PowerShell):**
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\record-demo.ps1
+# options: -Seconds 30 -Interval 3 -Count 0 -Pq -Recorder adb -NoInstall
+```
+
+**What ends up where:**
+
+| Output | Path |
+|---|---|
+| Final composited clip (3 panels) | `recordings/demo-<timestamp>.mp4` |
+| Bridge + recorder + ffmpeg logs | `recordings/logs-<timestamp>/` |
+
+The clip shows the companion dashboard with the **Frames received** counter
+climbing as frames arrive, the gateway relaying them, and the bridge's
+terminal output underneath — Scenes 3 and 4 of `VIDEO_SCRIPT.md` in one
+shot. Record the voiceover separately (Phase 3.3), then mux:
+
+```bash
+ffmpeg -i recordings/demo-<ts>.mp4 -i voiceover.wav \
+  -map 0:v -map 1:a -c:v copy -c:a aac -shortest recordings/demo-final.mp4
+```
+
+**Verify the result instead of trusting the exit code:**
+
+```bash
+FF="/c/Users/<user>/AppData/Local/Microsoft/WinGet/Packages/Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe/ffmpeg-9.1-full_build/bin/ffmpeg.exe"
+"$FF" -hide_banner -i recordings/demo-<ts>.mp4 2>&1 | grep -E "Duration|Stream"
+mkdir -p recordings/frames
+"$FF" -hide_banner -loglevel error -i recordings/demo-<ts>.mp4 \
+  -vf "fps=1/15,scale=600:-1" -frames:v 3 recordings/frames/v%02d.png
+# inspect v01..v03: all three panels visible, counter climbing on the left
+```
+
+> The automated flow uses USB only, so it works with the machine's Wi-Fi off
+> — which matches the demo narrative (companion offline, gateway online).
+
+---
+
 ## Phase 1: Environment Setup (30–60 minutes before recording)
 
 ### 1.1 Build the bridge

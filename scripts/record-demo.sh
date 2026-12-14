@@ -190,6 +190,13 @@ if [ -z "$FFMPEG" ]; then
 fi
 [ -n "$FFMPEG" ] || echo "WARNING: ffmpeg not found — the final video will not be composited." >&2
 
+# ffprobe sits next to ffmpeg; used to validate captured segments.
+FFPROBE="$(find_tool ffprobe || true)"
+if [ -z "$FFPROBE" ] && [ -n "$FFMPEG" ]; then
+  FFPROBE="$(dirname "$FFMPEG")/ffprobe.exe"
+  [ -x "$FFPROBE" ] || FFPROBE=""
+fi
+
 # Forward $SERIAL to adb when set
 ADB_CMD=("$ADB")
 [ -n "$SERIAL" ] && ADB_CMD+=(-s "$SERIAL")
@@ -416,20 +423,41 @@ fi
 echo "[5/7] Starting $RECORDER recording -> $OUT_MP4"
 
 # Keep the phones awake: a screen that sleeps pauses the companion activity,
-# which clears its counter callbacks and freezes the numbers on camera.
+# which clears its counter callbacks and freezes the numbers on camera — and
+# adb screenrecord then writes an empty file, because there is nothing to
+# capture. Some devices (Horizonpay K11) doze even with stayon set, so the
+# screen is woken again before every segment.
 keep_awake() {
   local serial="$1"
   [ -n "$serial" ] || return 0
-  "$ADB" -s "$serial" shell input keyevent KEYCODE_WAKEUP >/dev/null 2>&1 || true
-  "$ADB" -s "$serial" shell wm dismiss-keyguard >/dev/null 2>&1 || true
-  "$ADB" -s "$serial" shell svc power stayon true >/dev/null 2>&1 || true
+  "${ADB_CMD[@]}" -s "$serial" shell input keyevent KEYCODE_WAKEUP >/dev/null 2>&1 || true
+  "${ADB_CMD[@]}" -s "$serial" shell wm dismiss-keyguard >/dev/null 2>&1 || true
+  "${ADB_CMD[@]}" -s "$serial" shell svc power stayon true >/dev/null 2>&1 || true
 }
 keep_awake "$DEVICE_ID"
 [ -n "$GATEWAY_SERIAL" ] && keep_awake "$GATEWAY_SERIAL"
 
+# The K11 dozes off after ~30 s even with stayon set, and a dozing screen
+# makes screenrecord write an empty file. A background keep-alive wakes it
+# every 20 s for the duration of the recording.
+keep_alive() {
+  local serial="$1"
+  [ -n "$serial" ] || return 0
+  while [ -n "$KEEPALIVE_RUNNING" ]; do
+    sleep 20
+    "${ADB_CMD[@]}" -s "$serial" shell input keyevent KEYCODE_WAKEUP >/dev/null 2>&1 || true
+    "${ADB_CMD[@]}" -s "$serial" shell wm dismiss-keyguard >/dev/null 2>&1 || true
+  done
+}
+KEEPALIVE_RUNNING=1
+keep_alive "$DEVICE_ID" &
+KEEPALIVE_PID=$!
+[ -n "$GATEWAY_SERIAL" ] && { keep_alive "$GATEWAY_SERIAL" & KEEPALIVE_PID2=$!; }
+
 COMP_RAW="$LOG_DIR/companion-raw.mp4"
 GW_RAW="$LOG_DIR/gateway-raw.mp4"
 SCRCPY_PIDS=""
+SCREEN_PIDS=""
 REMOTE_COMP=""
 REMOTE_GW=""
 
@@ -447,9 +475,33 @@ start_source_recording() {
   else
     # adb screenrecord encodes on the device, so two phones can record at the
     # same time without fighting over the host's GPU/SDL context.
-    "$ADB" -s "$serial" shell rm -f "$remote" >/dev/null 2>&1 || true
-    "$ADB" -s "$serial" shell screenrecord --time-limit "$RECORD_SECONDS" "$remote" \
-      >>"$LOG_DIR/screenrecord.log" 2>&1 &
+    #
+    # Record in segments: some devices (older Android 7, e.g. Horizonpay K11)
+    # stall and drop the recording after ~60 s of continuous capture. Short
+    # segments with a gap between them survive that; they are concatenated
+    # afterwards.
+    #
+    # The loop runs in its own background subshell so both phones keep
+    # recording in parallel.
+    local seg_secs="${SEGMENT_SECONDS:-45}"
+    local segs=$(( (RECORD_SECONDS + seg_secs - 1) / seg_secs ))
+    (
+      local i
+      for ((i = 1; i <= segs; i++)); do
+        # Wake the screen first: a dozing screen makes screenrecord write
+        # an empty file.
+        "${ADB_CMD[@]}" -s "$serial" shell input keyevent KEYCODE_WAKEUP >/dev/null 2>&1 || true
+        "${ADB_CMD[@]}" -s "$serial" shell wm dismiss-keyguard >/dev/null 2>&1 || true
+        "${ADB_CMD[@]}" -s "$serial" shell rm -f "$remote" >/dev/null 2>&1 || true
+        "${ADB_CMD[@]}" -s "$serial" shell screenrecord --time-limit "$seg_secs" "$remote" \
+          >>"$LOG_DIR/screenrecord.log" 2>&1
+        # Move the segment aside so the next one does not overwrite it.
+        "${ADB_CMD[@]}" -s "$serial" shell "mv $remote ${remote}.part$i" >/dev/null 2>&1 || true
+        sleep 1
+      done
+      "${ADB_CMD[@]}" -s "$serial" shell "touch ${remote}.done" >/dev/null 2>&1 || true
+    ) &
+    SCREEN_PIDS="$SCREEN_PIDS $!"
   fi
 }
 
@@ -457,9 +509,44 @@ pull_source_recording() {
   # $1 = serial, $2 = local output path, $3 = remote path on the device
   local serial="$1" out="$2" remote="$3"
   if [ "$RECORDER" != "scrcpy" ]; then
-    # adb pull needs a native Windows path for the destination.
-    "$ADB" -s "$serial" pull "$remote" "$(win_path "$out")" >/dev/null 2>&1 || true
-    "$ADB" -s "$serial" shell rm -f "$remote" >/dev/null 2>&1 || true
+    # Collect the segments the recording loop left on the device and stitch
+    # them into one file. adb pull needs a native Windows path.
+    # Each device gets its own segment directory so the two captures cannot
+    # clobber each other's parts.
+    local seg_dir="$LOG_DIR/segments-$(basename "$remote")"
+    mkdir -p "$seg_dir"
+    local parts
+    parts="$("${ADB_CMD[@]}" -s "$serial" shell "ls ${remote}.part* 2>/dev/null" 2>/dev/null | tr -d '\r')"
+    local n=0
+    for p in $parts; do
+      n=$((n + 1))
+      "${ADB_CMD[@]}" -s "$serial" pull "$p" "$(win_path "$seg_dir/seg$(printf '%02d' "$n").mp4")" \
+        >/dev/null 2>&1 || true
+    done
+    "${ADB_CMD[@]}" -s "$serial" shell "rm -f ${remote}.part* ${remote}.done" >/dev/null 2>&1 || true
+
+    if [ "$n" -gt 0 ]; then
+      # Stitch the segments with the concat demuxer (same codec, no re-encode).
+      # Segments that are empty or unplayable (a dozing screen produces these)
+      # are dropped, otherwise concat aborts on them.
+      local list="$seg_dir/list.txt"
+      : > "$list"
+      local f
+      for f in "$seg_dir"/seg*.mp4; do
+        [ -s "$f" ] || continue
+        local dur
+        dur="$("$FFPROBE" -v error -show_entries format=duration -of csv=p=0 "$(win_path "$f")" 2>/dev/null | head -1)"
+        case "$dur" in
+          ""|N/A) continue ;;
+        esac
+        printf "file '%s'\n" "$(win_path "$f")" >> "$list"
+      done
+      if [ -s "$list" ]; then
+        "$FFMPEG" -hide_banner -loglevel error -y -f concat -safe 0 -i "$(win_path "$list")" \
+          -c copy "$(win_path "$out")" >>"$LOG_DIR/ffmpeg.log" 2>&1 || true
+      fi
+    fi
+    [ -s "$out" ] || echo "WARNING: no usable segments pulled for $serial" >&2
   fi
 }
 
@@ -628,8 +715,20 @@ else
     echo "      waiting ${WAIT_LEFT}s for the screenrecord window to finish..."
     sleep $((WAIT_LEFT + 2))
   fi
+  # The per-device segment loops must finish before the segments are pulled.
+  for pid in $SCREEN_PIDS; do
+    [ -n "$pid" ] || continue
+    for _ in $(seq 1 30); do
+      kill -0 "$pid" 2>/dev/null || break
+      sleep 1
+    done
+    wait "$pid" 2>/dev/null || true
+  done
 fi
 # (the terminal panel is rendered after the run; there is no live TERM_PID)
+KEEPALIVE_RUNNING=""
+[ -n "${KEEPALIVE_PID:-}" ] && { kill "$KEEPALIVE_PID" 2>/dev/null || true; }
+[ -n "${KEEPALIVE_PID2:-}" ] && { kill "$KEEPALIVE_PID2" 2>/dev/null || true; }
 "${ADB_CMD[@]}" shell am force-stop "$PKG" >/dev/null 2>&1 || true
 
 # Pull the device-side captures.

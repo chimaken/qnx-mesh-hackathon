@@ -58,6 +58,22 @@ class MeshBridgeService : Service() {
         var framesReceived: Int = 0
         @Volatile
         var repliesSent: Int = 0
+
+        /**
+         * Mesh relay statistics from the SDK.
+         *
+         * On a phone acting as a relay (not the receiver) the frame counters
+         * stay at zero — it forwards other phones' frames instead of
+         * receiving them over UDP. These numbers are what proves the BLE hop
+         * happened: [relayedFrames] counts frames forwarded over BLE and
+         * [meshPeers] the number of linked phones.
+         */
+        @Volatile
+        var relayedFrames: Int = 0
+        @Volatile
+        var meshPeers: Int = 0
+        @Volatile
+        var uploadedFrames: Int = 0
     }
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -260,7 +276,25 @@ class MeshBridgeService : Service() {
                     repliesSent = sent
                     onFrameCountUpdated?.invoke(received, sent)
                 }
+                publishMeshStats()
             }
+        }
+    }
+
+    /**
+     * Publishes the SDK's relay statistics.
+     *
+     * stats() throws when the engine is not initialised yet, so failures are
+     * swallowed: the counters are informational.
+     */
+    private fun publishMeshStats() {
+        try {
+            val s = BridgewiseMesh.stats()
+            relayedFrames = s.relayed
+            meshPeers = s.peers
+            uploadedFrames = s.uploaded
+        } catch (_: Exception) {
+            // Engine not ready yet — keep the previous values.
         }
     }
 

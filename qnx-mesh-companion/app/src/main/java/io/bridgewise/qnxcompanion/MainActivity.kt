@@ -25,6 +25,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvStatus: TextView
     private lateinit var tvFramesReceived: TextView
     private lateinit var tvRepliesSent: TextView
+    private lateinit var tvRelayStats: TextView
 
     private val permissionRequestCode = 1001
 
@@ -54,6 +55,7 @@ class MainActivity : AppCompatActivity() {
         btnStop = findViewById(R.id.btnStop)
         tvStatus = findViewById(R.id.tvStatus)
         tvFramesReceived = findViewById(R.id.tvFramesReceived)
+        tvRelayStats = findViewById(R.id.tvRelayStats)
         tvRepliesSent = findViewById(R.id.tvRepliesSent)
 
         btnStart.setOnClickListener { startBridge() }
@@ -77,6 +79,9 @@ class MainActivity : AppCompatActivity() {
         override fun run() {
             tvFramesReceived.text = "Frames received: ${MeshBridgeService.framesReceived}"
             tvRepliesSent.text = "Replies sent: ${MeshBridgeService.repliesSent}"
+            tvRelayStats.text = "Relayed: ${MeshBridgeService.relayedFrames}" +
+                "  ·  Peers: ${MeshBridgeService.meshPeers}" +
+                "  ·  Uploaded: ${MeshBridgeService.uploadedFrames}"
             // Re-post on the TextView's handler (main thread), once per second.
             tvFramesReceived.postDelayed(this, 1000)
         }

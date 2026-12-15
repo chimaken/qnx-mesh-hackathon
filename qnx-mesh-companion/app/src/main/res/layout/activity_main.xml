@@ -144,6 +144,41 @@
         </LinearLayout>
     </LinearLayout>
 
+    <!--
+        Mesh relay statistics.
+
+        A phone acting as a relay never receives frames over UDP, so its
+        counters above stay at zero by design. These numbers come from the
+        SDK and show the BLE hop actually happened: frames forwarded, peers
+        linked, frames uploaded to the cloud.
+    -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:background="#E8F0FE"
+        android:padding="16dp"
+        android:layout_marginTop="16dp">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="MESH RELAY"
+            android:textSize="12sp"
+            android:textStyle="bold"
+            android:textAllCaps="true"
+            android:textColor="#5B6B8C" />
+
+        <TextView
+            android:id="@+id/tvRelayStats"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Relayed: 0  ·  Peers: 0  ·  Uploaded: 0"
+            android:textSize="14sp"
+            android:textColor="#333333"
+            android:layout_marginTop="4dp" />
+    </LinearLayout>
+
     <!-- Info footer -->
     <View
         android:layout_width="match_parent"

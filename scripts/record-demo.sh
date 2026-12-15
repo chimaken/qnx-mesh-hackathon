@@ -336,6 +336,7 @@ echo "      Start Bridge center: ${START_CENTER:-<not found>}"
 # where the telemetry lands after the Cloud opens the sealed envelope.
 # Headless Chrome takes the screenshots; ffmpeg stitches them into a clip.
 HOOK_RAW=""
+HOOK_PID=""
 if [ -n "$WEBHOOK_URL" ]; then
   CHROME=""
   for c in "/c/Program Files/Google/Chrome/Application/chrome.exe" \
@@ -346,24 +347,29 @@ if [ -n "$WEBHOOK_URL" ]; then
     HOOK_RAW="$LOG_DIR/webhook-raw.mp4"
     HOOK_SHOTS="$LOG_DIR/hook-shots"
     mkdir -p "$HOOK_SHOTS"
-    echo "      capturing the organisation webhook page..."
-    # The page refreshes itself every 2 s, so one screenshot per second is
-    # enough to show the counter and the last heart rate climbing.
-    HOOK_END=$(( $(date +%s) + DURATION + 10 ))
-    i=0
-    while [ "$(date +%s)" -lt "$HOOK_END" ]; do
-      "$CHROME" --headless --disable-gpu --hide-scrollbars \
-        --window-size=640,420 --screenshot="$(win_path "$HOOK_SHOTS/h$(printf '%04d' "$i").png")" \
-        "$WEBHOOK_URL" >/dev/null 2>&1 || true
-      i=$((i + 1))
-      sleep 1
-    done
-    if [ "$i" -gt 1 ]; then
-      "$FFMPEG" -hide_banner -loglevel error -y -framerate 1 \
-        -i "$(win_path "$HOOK_SHOTS")/h%04d.png" \
-        -vf "scale=640:-2,fps=30" -c:v libx264 -preset veryfast -pix_fmt yuv420p \
-        "$(win_path "$HOOK_RAW")" >>"$LOG_DIR/ffmpeg.log" 2>&1 || HOOK_RAW=""
-    fi
+    echo "      capturing the organisation webhook page during the demo..."
+    # Screenshots run in the background alongside the phone capture, so the
+    # panel shows the telemetry arriving as the demo runs. The page refreshes
+    # itself every 2 s, so one screenshot per second is enough.
+    (
+      i=0
+      end=$(( $(date +%s) + DURATION + 20 ))
+      while [ "$(date +%s)" -lt "$end" ]; do
+        "$CHROME" --headless --disable-gpu --hide-scrollbars \
+          --window-size=640,420 \
+          --screenshot="$(win_path "$HOOK_SHOTS/h$(printf '%04d' "$i").png")" \
+          "$WEBHOOK_URL" >/dev/null 2>&1 || true
+        i=$((i + 1))
+      done
+      if [ "$i" -gt 1 ]; then
+        "$FFMPEG" -hide_banner -loglevel error -y -framerate 1 \
+          -i "$(win_path "$HOOK_SHOTS")/h%04d.png" \
+          -vf "scale=640:420:force_original_aspect_ratio=decrease,pad=640:420:(ow-iw)/2:(oh-ih)/2:black,fps=30" \
+          -c:v libx264 -preset veryfast -pix_fmt yuv420p \
+          "$(win_path "$HOOK_RAW")" >>"$LOG_DIR/ffmpeg.log" 2>&1 || true
+      fi
+    ) &
+    HOOK_PID=$!
   else
     echo "      (no Chrome/Edge found — skipping the webhook panel)" >&2
   fi
@@ -881,14 +887,25 @@ if [ -n "$FFMPEG" ]; then
   # With a webhook dashboard the bottom row is split: terminal left, the
   # organisation's received telemetry right.
   BODY_MP4="$LOG_DIR/body.mp4"
+
+  # The webhook screenshots are still being taken; wait for them so the
+  # panel shows the telemetry that arrived during the demo.
+  if [ -n "$HOOK_PID" ]; then
+    for _ in $(seq 1 60); do
+      kill -0 "$HOOK_PID" 2>/dev/null || break
+      sleep 2
+    done
+    wait "$HOOK_PID" 2>/dev/null || true
+  fi
+
   if [ -s "$GW_RAW" ] && [ -s "$COMP_RAW" ] && [ -n "$TERM_RAW" ] && [ -n "$HOOK_RAW" ]; then
     "$FFMPEG" -hide_banner -loglevel error -y \
       -i "$W_COMP_RAW" -i "$W_GW_RAW" -i "$(win_path "$TERM_RAW")" -i "$W_HOOK_RAW" \
-      -filter_complex "[0:v]fps=30,scale=-2:820,pad=640:820:(ow-iw)/2:0:black[left]; \
-                      [1:v]fps=30,scale=-2:820,pad=640:820:(ow-iw)/2:0:black[right]; \
+      -filter_complex "[0:v]fps=30,scale=640:820:force_original_aspect_ratio=decrease,pad=640:820:(ow-iw)/2:(oh-ih)/2:black[left]; \
+                      [1:v]fps=30,scale=640:820:force_original_aspect_ratio=decrease,pad=640:820:(ow-iw)/2:(oh-ih)/2:black[right]; \
                       [left][right]hstack=inputs=2[top]; \
-                      [2:v]fps=30,scale=640:-2[term]; \
-                      [3:v]fps=30,scale=640:-2[hook]; \
+                      [2:v]fps=30,scale=640:420:force_original_aspect_ratio=decrease,pad=640:420:(ow-iw)/2:(oh-ih)/2:black[term]; \
+                      [3:v]fps=30,scale=640:420:force_original_aspect_ratio=decrease,pad=640:420:(ow-iw)/2:(oh-ih)/2:black[hook]; \
                       [term][hook]hstack=inputs=2[bottom]; \
                       [top][bottom]vstack=inputs=2,format=yuv420p[out]" \
       -map "[out]" -c:v libx264 -preset veryfast -crf 23 -r 30 \
@@ -928,7 +945,7 @@ if [ -n "$FFMPEG" ]; then
 
   # ---- title card, then the demo body ------------------------------------
   # A judges' first question is "what am I looking at?". The card names the
-  # project, the track and the three panels.
+  # project, the track and what the panels show.
   if [ "$COMPILE_OK" = "1" ] && [ -s "$BODY_MP4" ]; then
     TITLE_MP4="$LOG_DIR/title.mp4"
     TITLE_FONT=""
@@ -937,20 +954,35 @@ if [ -n "$FFMPEG" ]; then
       [ -f "$f" ] && { TITLE_FONT="$(ff_path "$f")"; break; }
     done
     if [ -n "$TITLE_FONT" ]; then
+      # The card's text lives in a file: putting it in the filter chain
+      # breaks on characters ffmpeg's parser treats as separators.
+      TITLE_TXT="$LOG_DIR/title.txt"
+      {
+        printf 'qnx-mesh-bridge\n'
+        printf '\n'
+        printf 'QNX Global Hackathon 2026 - Developer Tooling and Host Tools\n'
+        printf '\n'
+        printf 'Bridgewise Mesh: QNX telemetry over BLE, offline\n'
+        printf '\n'
+        printf 'QNX device -> BLE -> gateway phone -> mesh cloud -> organisation backend\n'
+      } > "$TITLE_TXT"
+
       "$FFMPEG" -hide_banner -loglevel error -y \
-        -f lavfi -i "color=c=0x0d1117:s=1280x720:d=5:r=30" \
-        -vf "drawtext=fontfile='$TITLE_FONT':text='qnx-mesh-bridge':x=(w-text_w)/2:y=200:fontsize=64:fontcolor=0x7ee787,\
-drawtext=fontfile='$TITLE_FONT':text='QNX Global Hackathon 2026  ·  Developer Tooling and Host Tools':x=(w-text_w)/2:y=300:fontsize=26:fontcolor=0xe6edf3,\
-drawtext=fontfile='$TITLE_FONT':text='Bridgewise Mesh: QNX telemetry over BLE, offline':x=(w-text_w)/2:y=370:fontsize=22:fontcolor=0x8b949e,\
-drawtext=fontfile='$TITLE_FONT':text='QNX device  →  BLE  →  gateway phone  →  mesh cloud  →  organisation backend':x=(w-text_w)/2:y=470:fontsize=20:fontcolor=0xffa657" \
+        -f lavfi -i "color=c=0x0d1117:s=1280x1240:d=5:r=30" \
+        -vf "drawtext=fontfile='$TITLE_FONT':textfile='$(ff_path "$TITLE_TXT")':x=(w-text_w)/2:y=440:fontsize=26:fontcolor=0x7ee787:line_spacing=38" \
         -c:v libx264 -preset veryfast -pix_fmt yuv420p "$(win_path "$TITLE_MP4")" \
         >>"$LOG_DIR/ffmpeg.log" 2>&1 || true
 
       if [ -s "$TITLE_MP4" ]; then
         printf "file '%s'\n" "$(win_path "$TITLE_MP4")" > "$LOG_DIR/concat.txt"
         printf "file '%s'\n" "$(win_path "$BODY_MP4")" >> "$LOG_DIR/concat.txt"
+        # The card and the body have different sizes, so the concat has to be
+        # re-encoded with a common size: `-c copy` would force the whole clip
+        # to the card's resolution.
         "$FFMPEG" -hide_banner -loglevel error -y -f concat -safe 0 \
-          -i "$(win_path "$LOG_DIR/concat.txt")" -c copy "$W_OUT_MP4" \
+          -i "$(win_path "$LOG_DIR/concat.txt")" \
+          -vf "scale=1280:1240:force_original_aspect_ratio=decrease,pad=1280:1240:(ow-iw)/2:(oh-ih)/2:black" \
+          -c:v libx264 -preset veryfast -crf 23 -pix_fmt yuv420p -r 30 "$W_OUT_MP4" \
           >>"$LOG_DIR/ffmpeg.log" 2>&1 || cp "$BODY_MP4" "$OUT_MP4"
       else
         cp "$BODY_MP4" "$OUT_MP4"

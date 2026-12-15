@@ -358,12 +358,12 @@ if [ -n "$WEBHOOK_URL" ]; then
       i=0
       end=$(( $(date +%s) + DURATION + 20 ))
       while [ "$(date +%s)" -lt "$end" ]; do
+        # A cache-busting parameter makes each shot a different URL, so
+        # Chrome cannot serve the previous one from its cache.
         "$CHROME" --headless --disable-gpu --hide-scrollbars \
-          --disable-application-cache --disk-cache-size=1 \
-          --user-data-dir="$(win_path "$LOG_DIR/chrome-profile-$i")" \
           --window-size=640,420 \
           --screenshot="$(win_path "$HOOK_SHOTS/h$(printf '%04d' "$i").png")" \
-          "$WEBHOOK_URL" >/dev/null 2>&1 || true
+          "${WEBHOOK_URL}?t=$i" >/dev/null 2>&1 || true
         i=$((i + 1))
       done
       if [ "$i" -gt 1 ]; then
@@ -373,7 +373,7 @@ if [ -n "$WEBHOOK_URL" ]; then
           -c:v libx264 -preset veryfast -pix_fmt yuv420p \
           "$(win_path "$HOOK_RAW")" >>"$LOG_DIR/ffmpeg.log" 2>&1 || true
       fi
-      rm -rf "$LOG_DIR"/chrome-profile-*
+
     ) &
     HOOK_PID=$!
   else

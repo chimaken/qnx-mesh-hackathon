@@ -349,13 +349,18 @@ if [ -n "$WEBHOOK_URL" ]; then
     mkdir -p "$HOOK_SHOTS"
     echo "      capturing the organisation webhook page during the demo..."
     # Screenshots run in the background alongside the phone capture, so the
-    # panel shows the telemetry arriving as the demo runs. The page refreshes
-    # itself every 2 s, so one screenshot per second is enough.
+    # panel shows the telemetry arriving as the demo runs.
+    #
+    # Each shot is a fresh browser with its own profile and cache disabled:
+    # reusing one profile makes Chrome serve the page from its cache and every
+    # shot comes out identical (a static panel).
     (
       i=0
       end=$(( $(date +%s) + DURATION + 20 ))
       while [ "$(date +%s)" -lt "$end" ]; do
         "$CHROME" --headless --disable-gpu --hide-scrollbars \
+          --disable-application-cache --disk-cache-size=1 \
+          --user-data-dir="$(win_path "$LOG_DIR/chrome-profile-$i")" \
           --window-size=640,420 \
           --screenshot="$(win_path "$HOOK_SHOTS/h$(printf '%04d' "$i").png")" \
           "$WEBHOOK_URL" >/dev/null 2>&1 || true
@@ -368,6 +373,7 @@ if [ -n "$WEBHOOK_URL" ]; then
           -c:v libx264 -preset veryfast -pix_fmt yuv420p \
           "$(win_path "$HOOK_RAW")" >>"$LOG_DIR/ffmpeg.log" 2>&1 || true
       fi
+      rm -rf "$LOG_DIR"/chrome-profile-*
     ) &
     HOOK_PID=$!
   else

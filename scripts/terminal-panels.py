@@ -115,15 +115,16 @@ def main() -> int:
 
     for k, block in enumerate(blocks):
         # The bridge prints sensor block k at k*interval into its run.
-        tail = blocks[: k + 1]
+        # Show the tail of the output the way a terminal does: the header
+        # scrolls away instead of filling the panel and leaving it static.
         lines = list(header_lines)
-        keep = list(tail)
-        # Only keep as many trailing blocks as fit under the header.
+        keep = list(blocks[: k + 1])
+        # Only keep as many trailing blocks as fit.
         while keep and len(lines) + sum(len(b) for b in keep) > args.max_lines:
             keep.pop(0)
         for b in keep:
             lines.extend(b)
-        text = "\n".join(lines[: args.max_lines])
+        text = "\n".join(lines[-args.max_lines:])
         states.append((args.offset + k * args.interval, sanitize(text + "\n")))
 
     # ------------------------------------------------------------------ write

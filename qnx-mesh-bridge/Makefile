@@ -42,7 +42,8 @@ CORE_SRCS = src/mesh_frame.c \
             src/mesh_crypto.c \
             src/mesh_transport.c \
             src/mesh_sensor.c \
-            src/mesh_pq.c
+            src/mesh_pq.c \
+            src/mesh_node.c
 
 # Bridge binary
 SRCS = $(CORE_SRCS) src/main.c

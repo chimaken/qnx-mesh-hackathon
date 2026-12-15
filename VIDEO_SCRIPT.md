@@ -83,7 +83,7 @@ Interval:  5s
 **Visual:** Show Android Phone B (relay). If using scrcpy, show its relay log or the SDK debug output indicating it received and forwarded a frame. Then cut to the browser on Laptop C showing telemetry arriving.
 
 **Narration:**
-> Because the hospital Wi-Fi is down, the frame doesn't go directly to the cloud. Instead, it hops over Bluetooth to this second phone acting as a relay. That phone passes it to a third device that does have cellular connectivity. The gateway uploads the sealed frame to mesh.lorapay.io. The cloud verifies the signature, routes it to our organisation, and delivers the telemetry payload to this dashboard.
+> Because the hospital Wi-Fi is down, the frame doesn't go directly to the cloud. Instead, it hops over Bluetooth to this second phone acting as a relay. That second phone has cellular connectivity, so it uploads the sealed frame to the mesh cloud. The cloud verifies the signature, routes it to our organisation, and delivers the telemetry payload to their backend.
 
 **Visual:** Point to the doctor dashboard. Show a heart-rate value appearing: `Patient P001 — HR: 74 bpm — Received via mesh relay (2 hops)`.
 
@@ -103,7 +103,7 @@ Interval:  5s
 ```
 
 **Narration:**
-> Commands travel back the same way. The cloud seals a reply to the device's ephemeral key, the gateway phone broadcasts it over BLE, the relay chain carries it back, and the companion forwards it over UDP to the bridge. Round-trip through three offline hops.
+> Commands travel back the same way. The cloud seals a reply to the device's ephemeral key, the second phone broadcasts it over Bluetooth, the companion receives it over BLE and forwards it over USB to the bridge. A round trip through one offline hop.
 
 ---
 

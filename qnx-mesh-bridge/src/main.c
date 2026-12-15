@@ -31,6 +31,7 @@
 #include "mesh_transport.h"
 #include "mesh_sensor.h"
 #include "mesh_pq.h"
+#include "mesh_node.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -63,6 +64,16 @@ typedef struct {
     int max_readings;
     int use_ble;
     int use_pq;
+    /* Cloud registration (optional). */
+    char app_key[128];
+    char cloud_url[256];
+    char install_id[64];
+    char reply_key_pem_path[256];
+    char package_name[128];
+    /* Where the Cloud's public key (from registration) is written. */
+    char cloud_key_path[256];
+    /* Node id the Cloud assigned at registration (empty when unregistered). */
+    char node_id_hex[17];
 } bridge_config_t;
 
 static void print_usage(const char *prog)
@@ -80,6 +91,13 @@ static void print_usage(const char *prog)
     printf("  -t              Use BLE transport (stub)\n");
     printf("  --pq            Enable post-quantum inner encryption (ML-KEM-768)\n");
     printf("  -Q <path>       Where to write the generated PQ keypair (pk+sk)\n");
+    printf("\nCloud registration (needed for the Cloud to route frames for this device\n");
+    printf("and seal replies back to it):\n");
+    printf("  --app-key <key>     App key from the portal (mk_test_... / mk_live_...)\n");
+    printf("  --cloud-url <url>   Cloud URL (default: https://mesh.lorapay.io)\n");
+    printf("  --install-id <id>   Stable id for this installation\n");
+    printf("  --reply-key <pem>   Public key the Cloud seals replies to\n");
+    printf("  --package-name <n>  Package/app name registered with the app key\n");
     printf("  --help          Show this help\n");
 }
 
@@ -104,6 +122,8 @@ static int parse_args(int argc, char **argv, bridge_config_t *cfg)
     cfg->interval_sec = DEFAULT_INTERVAL;
     cfg->max_readings = 0;
     strncpy(cfg->pq_key_path, "pq_recipient.key", sizeof(cfg->pq_key_path) - 1);
+    strncpy(cfg->cloud_url, "https://mesh.lorapay.io", sizeof(cfg->cloud_url) - 1);
+    strncpy(cfg->install_id, "qnx-bridge-001", sizeof(cfg->install_id) - 1);
 
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--help") == 0) {
@@ -129,6 +149,16 @@ static int parse_args(int argc, char **argv, bridge_config_t *cfg)
             cfg->use_pq = 1;
         } else if (strcmp(argv[i], "-Q") == 0 && i + 1 < argc) {
             strncpy(cfg->pq_key_path, argv[++i], sizeof(cfg->pq_key_path) - 1);
+        } else if (strcmp(argv[i], "--app-key") == 0 && i + 1 < argc) {
+            strncpy(cfg->app_key, argv[++i], sizeof(cfg->app_key) - 1);
+        } else if (strcmp(argv[i], "--cloud-url") == 0 && i + 1 < argc) {
+            strncpy(cfg->cloud_url, argv[++i], sizeof(cfg->cloud_url) - 1);
+        } else if (strcmp(argv[i], "--install-id") == 0 && i + 1 < argc) {
+            strncpy(cfg->install_id, argv[++i], sizeof(cfg->install_id) - 1);
+        } else if (strcmp(argv[i], "--reply-key") == 0 && i + 1 < argc) {
+            strncpy(cfg->reply_key_pem_path, argv[++i], sizeof(cfg->reply_key_pem_path) - 1);
+        } else if (strcmp(argv[i], "--package-name") == 0 && i + 1 < argc) {
+            strncpy(cfg->package_name, argv[++i], sizeof(cfg->package_name) - 1);
         } else {
             fprintf(stderr, "Unknown option: %s\n", argv[i]);
             print_usage(argv[0]);
@@ -204,8 +234,16 @@ static int build_sealed_frame(const mesh_sensor_reading_t *reading,
         return -1;
     }
 
-    /* Originator = node's compressed pubkey hash or configured ID */
-    memset(frame.originator_id, 0xAB, MESH_NODE_ID_LEN);
+    /* Originator: the node id the Cloud gave us at registration, or the
+     * placeholder when running unregistered (the local loopback demo). */
+    if (cfg->node_id_hex[0]) {
+        if (mesh_node_parse_hex8(cfg->node_id_hex, frame.originator_id) != 0) {
+            fprintf(stderr, "[bridge] Invalid node id: %s\n", cfg->node_id_hex);
+            return -1;
+        }
+    } else {
+        memset(frame.originator_id, 0xAB, MESH_NODE_ID_LEN);
+    }
 
     memset(frame.last_hop_id, 0, MESH_NODE_ID_LEN);
     memset(frame.gateway_id, 0, MESH_NODE_ID_LEN);
@@ -294,6 +332,7 @@ int main(int argc, char **argv)
 
     /* Load signing key if provided */
     mesh_keypair_t *node_key = NULL;
+    char *node_pem = NULL;   /* kept: the registration proof is signed with it */
     if (cfg.key_pem_path[0]) {
         FILE *f = fopen(cfg.key_pem_path, "rb");
         if (!f) {
@@ -310,14 +349,70 @@ int main(int argc, char **argv)
         fclose(f);
 
         node_key = mesh_keypair_load_pem(pem, (size_t)fsize);
-        free(pem);
         if (!node_key) {
             fprintf(stderr, "[bridge] Failed to load node key\n");
+            free(pem);
             return 1;
         }
+        node_pem = pem;
         printf("[bridge] Node key loaded from %s\n", cfg.key_pem_path);
     } else {
         printf("[bridge] WARNING: No signing key (-k). Using zero-filled signatures.\n");
+    }
+
+    mesh_keypair_t *cloud_key = NULL;
+
+    /*
+     * Cloud registration.
+     *
+     * The Cloud refuses frames whose originator it does not know
+     * ("unknown device"), so a device that wants the Cloud to route for it
+     * must register first. Registration gives us the node id that goes into
+     * the frame's originator field, the organisation's dest_id and the
+     * Cloud's public key — the envelope must be sealed to the Cloud's key
+     * because the Cloud is the one that opens it.
+     */
+    char node_id_hex[17] = {0};
+    char cloud_pub_pem[4096] = {0};
+    if (cfg.app_key[0] && cfg.reply_key_pem_path[0]) {
+        FILE *rk = fopen(cfg.reply_key_pem_path, "rb");
+        if (!rk) {
+            fprintf(stderr, "[bridge] Cannot open reply key: %s\n",
+                    cfg.reply_key_pem_path);
+            mesh_keypair_free(node_key);
+            return 1;
+        }
+        fseek(rk, 0, SEEK_END); long rsz = ftell(rk); fseek(rk, 0, SEEK_SET);
+        char *rpem = malloc((size_t)rsz + 1);
+        if (!rpem) { fclose(rk); mesh_keypair_free(node_key); return 1; }
+        if (fread(rpem, 1, (size_t)rsz, rk) != (size_t)rsz) {
+            fclose(rk); free(rpem); mesh_keypair_free(node_key);
+            fprintf(stderr, "[bridge] Failed to read reply key\n");
+            return 1;
+        }
+        fclose(rk);
+        rpem[rsz] = '\0';
+
+        mesh_node_info_t info;
+        if (mesh_node_register(cfg.app_key, cfg.cloud_url, cfg.install_id,
+                               node_pem ? node_pem : "", rpem,
+                               cfg.package_name, &info) != 0) {
+            fprintf(stderr, "[bridge] Cloud registration failed\n");
+            free(rpem);
+            mesh_keypair_free(node_key);
+            return 1;
+        }
+        free(rpem);
+
+        snprintf(node_id_hex, sizeof(node_id_hex), "%s", info.node_id);
+        /* The frame builder reads the node id from the config. */
+        strncpy(cfg.node_id_hex, info.node_id, sizeof(cfg.node_id_hex) - 1);
+        printf("[bridge] Registered with the Cloud as node %s\n", node_id_hex);
+        if (info.dest_id[0] && strcmp(info.dest_id, cfg.dest_id_hex) != 0) {
+            printf("[bridge] Organisation dest_id from the Cloud: %s\n", info.dest_id);
+            strncpy(cfg.dest_id_hex, info.dest_id, sizeof(cfg.dest_id_hex) - 1);
+        }
+        snprintf(cloud_pub_pem, sizeof(cloud_pub_pem), "%s", info.cloud_public_key);
     }
 
     /*
@@ -332,8 +427,16 @@ int main(int argc, char **argv)
         "4Y6XDNdoMDXyXn0BEFInErC1p8/wgWhUhphKlOaDHtrEbnNg+p2DSnqBoQ==\n"
         "-----END PUBLIC KEY-----\n";
 
-    mesh_keypair_t *cloud_key = NULL;
-    if (cfg.recipient_pem_path[0]) {
+    if (cloud_pub_pem[0]) {
+        /* Registration returned the Cloud's own key: use it. */
+        cloud_key = mesh_keypair_load_pem(cloud_pub_pem, strlen(cloud_pub_pem));
+        if (!cloud_key) {
+            fprintf(stderr, "[bridge] Failed to parse the Cloud public key\n");
+            mesh_keypair_free(node_key);
+            return 1;
+        }
+        printf("[bridge] Sealing to the Cloud key from registration\n");
+    } else if (cfg.recipient_pem_path[0]) {
         FILE *rf = fopen(cfg.recipient_pem_path, "rb");
         if (!rf) {
             fprintf(stderr, "[bridge] Cannot open recipient key: %s\n", cfg.recipient_pem_path);

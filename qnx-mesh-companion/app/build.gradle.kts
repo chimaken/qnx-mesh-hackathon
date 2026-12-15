@@ -40,6 +40,13 @@ android {
         val meshAppKey = (project.findProperty("meshAppKey") as String?)
             ?: "mk_test_hackathon_demo_key"
         buildConfigField("String", "MESH_APP_KEY", "\"$meshAppKey\"")
+
+        // The Cloud's public key (PEM or base64 SPKI). Pinning it lets the
+        // app trust a local Cloud, whose key differs from the production
+        // one built into the SDK. Override for a local Cloud:
+        //   ./gradlew assembleDebug -PmeshCloudPublicKey="-----BEGIN PUBLIC KEY-----..."
+        val meshCloudPublicKey = (project.findProperty("meshCloudPublicKey") as String?) ?: ""
+        buildConfigField("String", "MESH_CLOUD_PUBLIC_KEY", "\"$meshCloudPublicKey\"")
     }
 
     buildTypes {

@@ -40,7 +40,8 @@
         android:icon="@android:drawable/stat_sys_data_bluetooth"
         android:label="@string/app_name"
         android:supportsRtl="true"
-        android:theme="@style/Theme.QnxCompanion">
+        android:theme="@style/Theme.QnxCompanion"
+        android:usesCleartextTraffic="true">
 
         <activity
             android:name=".MainActivity"

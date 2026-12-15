@@ -193,6 +193,9 @@ class MeshBridgeService : Service() {
             val config = MeshConfig(
                 appKey = BuildConfig.MESH_APP_KEY,
                 baseUrl = BuildConfig.MESH_BASE_URL,
+                // Pin the Cloud's key when the demo runs against a local
+                // Cloud: the built-in key belongs to the production Cloud.
+                cloudPublicKey = BuildConfig.MESH_CLOUD_PUBLIC_KEY.takeIf { it.isNotBlank() },
                 logging = BuildConfig.DEBUG
             )
             BridgewiseMesh.init(this@MeshBridgeService, config)

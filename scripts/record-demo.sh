@@ -49,6 +49,18 @@ DURATION=12
 INTERVAL=5
 COUNT=0          # 0 = send continuously until the recording window ends
 USE_PQ=0
+# Organisation routing ID the frames are addressed to. Override with
+# --dest-id when the Cloud routes to a different organisation.
+DEST_ID="b1d9e4a7c2f80316"
+# Cloud registration. When APP_KEY is set the bridge registers itself with the
+# Cloud, which is what lets the Cloud route frames for it and seal replies
+# back. APP_KEY is public by design (it ships in the app).
+APP_KEY="${MESH_APP_KEY:-}"
+CLOUD_URL="${MESH_CLOUD_URL:-https://mesh.lorapay.io}"
+INSTALL_ID="${MESH_INSTALL_ID:-qnx-bridge-demo}"
+PACKAGE_NAME="${MESH_PACKAGE_NAME:-io.bridgewise.qnxbridge}"
+# The organisation's webhook, shown as a panel in the video.
+WEBHOOK_URL="${MESH_WEBHOOK_URL:-}"
 RECORDER="adb"    # adb screenrecord: reliable on two phones at once
                   # (scrcpy's MediaCodec/SDL contexts clash and segfault)
 SERIAL=""
@@ -110,6 +122,12 @@ while [ $# -gt 0 ]; do
     --count)      COUNT="$2"; shift 2 ;;
     --pq)         USE_PQ=1; shift ;;
     --recorder)   RECORDER="$2"; shift 2 ;;
+    --dest-id)    DEST_ID="$2"; shift 2 ;;
+    --app-key)    APP_KEY="$2"; shift 2 ;;
+    --cloud-url)  CLOUD_URL="$2"; shift 2 ;;
+    --install-id) INSTALL_ID="$2"; shift 2 ;;
+    --package-name) PACKAGE_NAME="$2"; shift 2 ;;
+    --webhook-url) WEBHOOK_URL="$2"; shift 2 ;;
     --serial)     SERIAL="$2"; shift 2 ;;
     --gateway)    GATEWAY_SERIAL="$2"; shift 2 ;;
     --help|-h)    usage; exit 0 ;;
@@ -313,6 +331,43 @@ if [ -z "$START_CENTER" ]; then
   echo "         Grant permissions on the phone, then re-run." >&2
 fi
 echo "      Start Bridge center: ${START_CENTER:-<not found>}"
+
+# The organisation's webhook page is shown as a panel in the video: it is
+# where the telemetry lands after the Cloud opens the sealed envelope.
+# Headless Chrome takes the screenshots; ffmpeg stitches them into a clip.
+HOOK_RAW=""
+if [ -n "$WEBHOOK_URL" ]; then
+  CHROME=""
+  for c in "/c/Program Files/Google/Chrome/Application/chrome.exe" \
+           "/c/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"; do
+    [ -f "$c" ] && { CHROME="$c"; break; }
+  done
+  if [ -n "$CHROME" ]; then
+    HOOK_RAW="$LOG_DIR/webhook-raw.mp4"
+    HOOK_SHOTS="$LOG_DIR/hook-shots"
+    mkdir -p "$HOOK_SHOTS"
+    echo "      capturing the organisation webhook page..."
+    # The page refreshes itself every 2 s, so one screenshot per second is
+    # enough to show the counter and the last heart rate climbing.
+    HOOK_END=$(( $(date +%s) + DURATION + 10 ))
+    i=0
+    while [ "$(date +%s)" -lt "$HOOK_END" ]; do
+      "$CHROME" --headless --disable-gpu --hide-scrollbars \
+        --window-size=640,420 --screenshot="$(win_path "$HOOK_SHOTS/h$(printf '%04d' "$i").png")" \
+        "$WEBHOOK_URL" >/dev/null 2>&1 || true
+      i=$((i + 1))
+      sleep 1
+    done
+    if [ "$i" -gt 1 ]; then
+      "$FFMPEG" -hide_banner -loglevel error -y -framerate 1 \
+        -i "$(win_path "$HOOK_SHOTS")/h%04d.png" \
+        -vf "scale=640:-2,fps=30" -c:v libx264 -preset veryfast -pix_fmt yuv420p \
+        "$(win_path "$HOOK_RAW")" >>"$LOG_DIR/ffmpeg.log" 2>&1 || HOOK_RAW=""
+    fi
+  else
+    echo "      (no Chrome/Edge found — skipping the webhook panel)" >&2
+  fi
+fi
 
 # The gateway phone runs the same app in relay mode. Launch it and locate
 # its Start button NOW, before the recording starts: a uiautomator dump can
@@ -651,6 +706,14 @@ PQ_FLAG=""
 # `--workdir=/work` (with the =) matters: MSYS rewrites a bare `-w /work`.
 BRIDGE_START_EPOCH=$(date +%s)
 rm -f "$BRIDGE_DIR/bridge-output.txt"
+
+# Registration flags. The bridge needs a reply key to register with, so the
+# container writes one and passes its public half along.
+REG_ARGS=""
+if [ -n "$APP_KEY" ]; then
+  REG_ARGS="--app-key $APP_KEY --cloud-url $CLOUD_URL --install-id $INSTALL_ID --package-name $PACKAGE_NAME --reply-key /tmp/reply_public.pem"
+  echo "      bridge will register with the Cloud ($CLOUD_URL)"
+fi
 "$DOCKER" run --rm \
   --name "qnx-mesh-demo-$STAMP" \
   --add-host=host.docker.internal:host-gateway \
@@ -660,11 +723,15 @@ rm -f "$BRIDGE_DIR/bridge-output.txt"
     openssl ecparam -genkey -name prime256v1 -noout -out /tmp/node_private.pem 2>/dev/null
     openssl ecparam -genkey -name prime256v1 -noout -out /tmp/cloud_private.pem 2>/dev/null
     openssl ec -in /tmp/cloud_private.pem -pubout -out /tmp/cloud_public.pem 2>/dev/null
+    # The reply key: the Cloud seals replies to its public half.
+    openssl ecparam -genkey -name prime256v1 -noout -out /tmp/reply_private.pem 2>/dev/null
+    openssl ec -in /tmp/reply_private.pem -pubout -out /tmp/reply_public.pem 2>/dev/null
     # stdbuf -oL line-buffers stdout: without it the bridge's output is
-    # still sitting in the pipe buffer when `timeout` kills it, and the
+    # still sitting in the pipe buffer when \`timeout\` kills it, and the
     # file ends up empty.
     timeout ${DURATION}s stdbuf -oL -eL ./qnx-mesh-bridge \
-      -k /tmp/node_private.pem -R /tmp/cloud_public.pem \
+      -k /tmp/node_private.pem -R /tmp/cloud_public.pem -d $DEST_ID \
+      $REG_ARGS \
       -h host.docker.internal -p $FWD_PORT -i $INTERVAL -n $COUNT $PQ_FLAG \
       -Q /tmp/pq_recipient.key > /work/bridge-output.txt 2>&1 || true
   " >>"$LOG_DIR/docker.log" 2>&1 || true
@@ -745,6 +812,7 @@ if [ -n "$FFMPEG" ]; then
   # drive-colon escaping needed for drawtext arguments lives inside
   # scripts/terminal-panels.py, which builds the whole filter chain.
   W_COMP_RAW="$(win_path "$COMP_RAW")"
+  W_HOOK_RAW="$(win_path "$HOOK_RAW")"
   W_GW_RAW="$(win_path "$GW_RAW")"
   W_OUT_MP4="$(win_path "$OUT_MP4")"
 
@@ -810,7 +878,22 @@ if [ -n "$FFMPEG" ]; then
   fi
 
   # ---- stack: companion (left) | gateway (right) on top, terminal below -----
-  if [ -s "$GW_RAW" ] && [ -s "$COMP_RAW" ] && [ -n "$TERM_RAW" ]; then
+  # With a webhook dashboard the bottom row is split: terminal left, the
+  # organisation's received telemetry right.
+  BODY_MP4="$LOG_DIR/body.mp4"
+  if [ -s "$GW_RAW" ] && [ -s "$COMP_RAW" ] && [ -n "$TERM_RAW" ] && [ -n "$HOOK_RAW" ]; then
+    "$FFMPEG" -hide_banner -loglevel error -y \
+      -i "$W_COMP_RAW" -i "$W_GW_RAW" -i "$(win_path "$TERM_RAW")" -i "$W_HOOK_RAW" \
+      -filter_complex "[0:v]fps=30,scale=-2:820,pad=640:820:(ow-iw)/2:0:black[left]; \
+                      [1:v]fps=30,scale=-2:820,pad=640:820:(ow-iw)/2:0:black[right]; \
+                      [left][right]hstack=inputs=2[top]; \
+                      [2:v]fps=30,scale=640:-2[term]; \
+                      [3:v]fps=30,scale=640:-2[hook]; \
+                      [term][hook]hstack=inputs=2[bottom]; \
+                      [top][bottom]vstack=inputs=2,format=yuv420p[out]" \
+      -map "[out]" -c:v libx264 -preset veryfast -crf 23 -r 30 \
+      -t "$CUT_LEN" "$(win_path "$BODY_MP4")" >>"$LOG_DIR/ffmpeg.log" 2>&1 && COMPILE_OK=1
+  elif [ -s "$GW_RAW" ] && [ -s "$COMP_RAW" ] && [ -n "$TERM_RAW" ]; then
     # Left: companion, right: gateway, bottom: terminal.
     "$FFMPEG" -hide_banner -loglevel error -y \
       -i "$W_COMP_RAW" -i "$W_GW_RAW" -i "$(win_path "$TERM_RAW")" \
@@ -820,7 +903,7 @@ if [ -n "$FFMPEG" ]; then
                       [2:v]fps=30,scale=1280:-2[term]; \
                       [top][term]vstack=inputs=2,format=yuv420p[out]" \
       -map "[out]" -c:v libx264 -preset veryfast -crf 23 -r 30 \
-      -t "$CUT_LEN" "$W_OUT_MP4" >>"$LOG_DIR/ffmpeg.log" 2>&1 && COMPILE_OK=1
+      -t "$CUT_LEN" "$(win_path "$BODY_MP4")" >>"$LOG_DIR/ffmpeg.log" 2>&1 && COMPILE_OK=1
   elif [ -s "$COMP_RAW" ] && [ -s "$GW_RAW" ]; then
     "$FFMPEG" -hide_banner -loglevel error -y \
       -i "$W_COMP_RAW" -i "$W_GW_RAW" \
@@ -828,7 +911,7 @@ if [ -n "$FFMPEG" ]; then
                       [1:v]fps=30,scale=-2:960,pad=640:960:(ow-iw)/2:0:black[right]; \
                       [left][right]hstack=inputs=2,format=yuv420p[out]" \
       -map "[out]" -c:v libx264 -preset veryfast -crf 23 -r 30 \
-      "$W_OUT_MP4" >>"$LOG_DIR/ffmpeg.log" 2>&1 && COMPILE_OK=1
+      "$(win_path "$BODY_MP4")" >>"$LOG_DIR/ffmpeg.log" 2>&1 && COMPILE_OK=1
   elif [ -s "$COMP_RAW" ] && [ -n "$TERM_RAW" ]; then
     # Single phone: companion on the left, terminal on the right.
     "$FFMPEG" -hide_banner -loglevel error -y \
@@ -837,11 +920,45 @@ if [ -n "$FFMPEG" ]; then
                       [1:v]fps=30,scale=640:-2[right]; \
                       [left][right]hstack=inputs=2,format=yuv420p[out]" \
       -map "[out]" -c:v libx264 -preset veryfast -crf 23 -r 30 \
-      "$W_OUT_MP4" >>"$LOG_DIR/ffmpeg.log" 2>&1 && COMPILE_OK=1
+      "$(win_path "$BODY_MP4")" >>"$LOG_DIR/ffmpeg.log" 2>&1 && COMPILE_OK=1
   elif [ -s "$COMP_RAW" ]; then
-    cp "$COMP_RAW" "$OUT_MP4"; COMPILE_OK=1
+    cp "$COMP_RAW" "$BODY_MP4"; COMPILE_OK=1
   fi
   [ "$COMPILE_OK" = "1" ] || echo "WARNING: compositing failed (see $LOG_DIR/ffmpeg.log)" >&2
+
+  # ---- title card, then the demo body ------------------------------------
+  # A judges' first question is "what am I looking at?". The card names the
+  # project, the track and the three panels.
+  if [ "$COMPILE_OK" = "1" ] && [ -s "$BODY_MP4" ]; then
+    TITLE_MP4="$LOG_DIR/title.mp4"
+    TITLE_FONT=""
+    for f in "/c/Windows/Fonts/consolab.ttf" "C:\\Windows\\Fonts\\consolab.ttf" \
+             "/c/Windows/Fonts/consola.ttf"; do
+      [ -f "$f" ] && { TITLE_FONT="$(ff_path "$f")"; break; }
+    done
+    if [ -n "$TITLE_FONT" ]; then
+      "$FFMPEG" -hide_banner -loglevel error -y \
+        -f lavfi -i "color=c=0x0d1117:s=1280x720:d=5:r=30" \
+        -vf "drawtext=fontfile='$TITLE_FONT':text='qnx-mesh-bridge':x=(w-text_w)/2:y=200:fontsize=64:fontcolor=0x7ee787,\
+drawtext=fontfile='$TITLE_FONT':text='QNX Global Hackathon 2026  ·  Developer Tooling and Host Tools':x=(w-text_w)/2:y=300:fontsize=26:fontcolor=0xe6edf3,\
+drawtext=fontfile='$TITLE_FONT':text='Bridgewise Mesh: QNX telemetry over BLE, offline':x=(w-text_w)/2:y=370:fontsize=22:fontcolor=0x8b949e,\
+drawtext=fontfile='$TITLE_FONT':text='QNX device  →  BLE  →  gateway phone  →  mesh cloud  →  organisation backend':x=(w-text_w)/2:y=470:fontsize=20:fontcolor=0xffa657" \
+        -c:v libx264 -preset veryfast -pix_fmt yuv420p "$(win_path "$TITLE_MP4")" \
+        >>"$LOG_DIR/ffmpeg.log" 2>&1 || true
+
+      if [ -s "$TITLE_MP4" ]; then
+        printf "file '%s'\n" "$(win_path "$TITLE_MP4")" > "$LOG_DIR/concat.txt"
+        printf "file '%s'\n" "$(win_path "$BODY_MP4")" >> "$LOG_DIR/concat.txt"
+        "$FFMPEG" -hide_banner -loglevel error -y -f concat -safe 0 \
+          -i "$(win_path "$LOG_DIR/concat.txt")" -c copy "$W_OUT_MP4" \
+          >>"$LOG_DIR/ffmpeg.log" 2>&1 || cp "$BODY_MP4" "$OUT_MP4"
+      else
+        cp "$BODY_MP4" "$OUT_MP4"
+      fi
+    else
+      cp "$BODY_MP4" "$OUT_MP4"
+    fi
+  fi
 fi
 
 echo
